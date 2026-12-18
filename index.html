@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schrottwerk</title>
+<meta name="claude:search" content="Schrottwerk ist ein 3D-Spiel in Ich-Perspektive im Browser: Du trägst Schrott aus Lieferungen zu einem Schredder und verdienst Geld. Steuerung mit WASD und Maus. Bunter Low-Poly-Look in Orange, Grün und Blau. Ähnlich wie Schrottplatz- und Staubsauger-Simulationen mit Upgrades.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: "Trebuchet MS", Arial, sans-serif; color: #fff; user-select: none; }
+  canvas { display: block; }
+  .hud { position: fixed; pointer-events: none; text-shadow: 0 2px 0 rgba(0,0,0,.6); font-weight: 800; }
+  #money { top: 14px; left: 14px; font-size: 30px; background: #1b1b1bcc; border: 3px solid #f08a24; border-radius: 10px; padding: 6px 16px; color: #ffd24a; }
+  #day { top: 14px; right: 14px; font-size: 22px; background: #1b1b1bcc; border: 3px solid #f08a24; border-radius: 10px; padding: 6px 14px; text-align: right; }
+  #bucket { bottom: 14px; right: 14px; font-size: 20px; background: #1b1b1bcc; border: 3px solid #f08a24; border-radius: 10px; padding: 6px 14px; }
+  #bar { display: inline-block; width: 140px; height: 14px; background: #333; border-radius: 7px; vertical-align: middle; margin-left: 8px; overflow: hidden; }
+  #barfill { height: 100%; width: 0; background: #3fd17a; }
+  #hint { bottom: 70px; left: 0; right: 0; text-align: center; font-size: 20px; }
+  #banner { top: 90px; left: 0; right: 0; text-align: center; font-size: 34px; color: #ffb02e; opacity: 0; transition: opacity .3s; }
+  #cross { top: 50%; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #fff; opacity: .8; }
+  .pop { position: fixed; pointer-events: none; color: #7dff9a; font-weight: 800; font-size: 22px; text-shadow: 0 2px 0 #000; transition: transform 1s, opacity 1s; }
+  #overlay { position: fixed; inset: 0; background: #000b; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; cursor: pointer; }
+  #overlay h1 { font-size: 56px; margin: 0 0 10px; color: #ffb02e; }
+  #overlay p { font-size: 20px; margin: 4px; }
+</style>
+</head>
+<body>
+<div id="money" class="hud">$0</div>
+<div id="day" class="hud">Tag 1<br><span id="clock">02:30</span></div>
+<div id="bucket" class="hud">Eimer <span id="bcount">0/8</span><span id="bar"><div id="barfill"></div></span></div>
+<div id="hint" class="hud"></div>
+<div id="banner" class="hud"></div>
+<div id="cross" class="hud"></div>
+<div id="vignette" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.45) 100%)"></div>
+<div id="fade" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .8s;z-index:15"></div>
+<div id="overlay">
+  <h1>SCHROTTWERK</h1>
+  <p>Klicken zum Starten</p>
+  <p>WASD laufen · Maus umsehen · Linksklick: Schrott aufnehmen / in den Schredder kippen</p>
+  <p>Wenn ein Ton ertönt, kommt gleich Schrott durchs Tor.</p>
+</div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
