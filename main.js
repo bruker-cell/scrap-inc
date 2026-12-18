@@ -1,9 +1,42 @@
 // Schrottwerk – Meilenstein 2: Skilltree-Upgrades, Sauger, Magnet, Förderband, Bots, 2. Schredder, Shiny & Bitcoin.
 import * as THREE from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { CONFIG } from './config.js';
 import { progress, load, save, stat, levelOf } from './progress.js';
 import { showTree, hideTree } from './tree.js';
-import { setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles } from './visuals.js';
+import {
+  setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles,
+  addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
+} from './visuals.js';
+
+const gltfLoader = new GLTFLoader();
+const heroTemplates = {};
+function loadHeroModel(url, onLoaded) {
+  try {
+    gltfLoader.load(
+      url,
+      (gltf) => {
+        try {
+          gltf.scene.traverse((ch) => {
+            if (ch.isMesh) {
+              ch.castShadow = true;
+              ch.receiveShadow = true;
+            }
+          });
+          onLoaded(gltf);
+        } catch (err) {
+          /* Fallback auf prozedurales Modell bleibt erhalten */
+        }
+      },
+      undefined,
+      () => {
+        /* Fehler leise fangen, Fallback bleibt aktiv */
+      }
+    );
+  } catch (err) {
+    /* Fehler leise fangen */
+  }
+}
 
 const params = new URLSearchParams(location.search);
 const isDemo = params.get('demo') === '1';
@@ -178,7 +211,7 @@ const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
 const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
 const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
 
-// Draußen: Schrotthalde als Kulisse
+// Draußen: Schrotthalde als Kulisse (1 InstancedMesh statt 160 Draw-Calls)
 (function buildOutside() {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
@@ -186,11 +219,29 @@ const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
   ground.receiveShadow = true;
   scene.add(ground);
   const colors = [0xe8791d, 0x2fa8d8, 0xb9c2cc, 0xd9531e, 0xf5c518, 0x3fd17a, 0x8a8f98];
-  for (let i = 0; i < 160; i++) {
+  const pileCount = 160;
+  const piles = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.05 }),
+    pileCount
+  );
+  piles.castShadow = true;
+  piles.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  for (let i = 0; i < pileCount; i++) {
     const s = rand(0.6, 2.2);
-    const x = rand(-40, 40), z = -ROOM.z - rand(4, 50);
-    box(s, s * rand(0.5, 1.2), s * rand(0.6, 1.4), colors[(Math.random() * colors.length) | 0], x, s * 0.4, z).rotation.y = rand(0, 3);
+    dummy.position.set(rand(-40, 40), s * 0.4, -ROOM.z - rand(4, 50));
+    dummy.rotation.set(0, rand(0, 3), 0);
+    dummy.scale.set(s, s * rand(0.5, 1.2), s * rand(0.6, 1.4));
+    dummy.updateMatrix();
+    piles.setMatrixAt(i, dummy.matrix);
+    col.setHex(colors[(Math.random() * colors.length) | 0]);
+    piles.setColorAt(i, col);
   }
+  piles.instanceMatrix.needsUpdate = true;
+  if (piles.instanceColor) piles.instanceColor.needsUpdate = true;
+  scene.add(piles);
   // Kran als Silhouette
   box(0.8, 22, 0.8, 0x2b2b2b, -18, 11, -ROOM.z - 25, { noShadow: true });
   box(22, 0.6, 0.6, 0x2b2b2b, -9, 22, -ROOM.z - 25, { noShadow: true });
@@ -232,11 +283,13 @@ function createShredder(idx, x, z, beltZ1) {
   machineGroup.position.set(x, 0, z);
   root.add(machineGroup);
 
-  function mbox(bw, bh, bd, color, px, py, pz, emissive = 0x000000) {
+  const procMeshes = [];
+  function mbox(bw, bh, bd, color, px, py, pz, emissive = 0x000000, trackProc = true) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, emissive }));
     m.position.set(px, py, pz);
     m.castShadow = m.receiveShadow = true;
     machineGroup.add(m);
+    if (trackProc) procMeshes.push(m);
     return m;
   }
 
@@ -252,10 +305,13 @@ function createShredder(idx, x, z, beltZ1) {
   funnel.position.y = 0.45;
   funnel.castShadow = true;
   hopper.add(funnel);
+  procMeshes.push(funnel);
   const hopperRim = new THREE.Mesh(hopperRimGeo, hopperRimMat);
   hopperRim.rotation.set(Math.PI / 2, 0, Math.PI / 4);
   hopperRim.position.y = 0.90;
   hopper.add(hopperRim);
+  procMeshes.push(hopperRim);
+  const hopperHalo = addGlowHalo(hopper, { color: 0x28e0ff, size: 3.7, opacity: 0.30, pos: [0, 0.92, 0] });
   const hopperHit = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 2.8), new THREE.MeshBasicMaterial({ visible: false }));
   hopperHit.position.set(0, 0.5, 0);
   hopperHit.userData.hopper = true;
@@ -266,6 +322,7 @@ function createShredder(idx, x, z, beltZ1) {
   stripe.material.map.repeat.set(6, 1);
   stripe.position.set(0, 0.35, 0);
   machineGroup.add(stripe);
+  procMeshes.push(stripe);
   mbox(1.0, 0.7, 0.35, 0x24313f, -0.95, 1.0, d / 2 + 0.17);
   mbox(0.8, 0.4, 0.05, 0x0c1a10, -0.95, 1.08, d / 2 + 0.36, 0x1fd16a);
   for (let i = 0; i < 3; i++) mbox(0.16, 0.16, 0.08, [0xd63a2a, 0xf5c518, 0x3fd17a][i], -1.2 + i * 0.25, 0.77, d / 2 + 0.38);
@@ -290,11 +347,12 @@ function createShredder(idx, x, z, beltZ1) {
     hopper.add(r);
     rollers.push(r);
   }
-  const statusLight = mbox(0.4, 0.4, 0.4, 0x331100, w / 2 - 0.4, h + 0.25, d / 2 - 0.4);
+  const statusLight = mbox(0.4, 0.4, 0.4, 0x331100, w / 2 - 0.4, h + 0.25, d / 2 - 0.4, 0x000000, false);
 
   const machineGlow = new THREE.PointLight(0xff7a30, 0, 7);
   machineGlow.position.set(x, 2.4, z);
   root.add(machineGlow);
+  addContactShadow(root, x, z, w + 1.3, d + 1.3, 0.44);
 
   // Ausgabeband nach Süden
   const beltZ0 = z + d / 2;
@@ -307,12 +365,22 @@ function createShredder(idx, x, z, beltZ1) {
     return m;
   };
   rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2);
-  rbox(1.0, 0.06, Math.max(0.5, beltLen - 0.1), 0x555b63, x, 0.53, (beltZ0 + beltZ1) / 2, true);
+  const beltDrawLen = Math.max(0.5, beltLen - 0.1);
+  const beltTex = conveyorBeltTexture();
+  const beltRepeatY = Math.max(1, Math.round(beltDrawLen / 1.1));
+  beltTex.repeat.set(1, beltRepeatY);
+  const beltTrack = new THREE.Mesh(
+    new THREE.BoxGeometry(1.0, 0.06, beltDrawLen),
+    new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.68, metalness: 0.12 })
+  );
+  beltTrack.position.set(x, 0.53, (beltZ0 + beltZ1) / 2);
+  beltTrack.receiveShadow = true;
+  root.add(beltTrack);
   const binD = idx === 0 ? 1.4 : 0.9;
   const binZ = idx === 0 ? beltZ1 + 0.9 : beltZ1 + 0.55;
   rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ);
 
-  return { idx, root, x, z, w, d, h, beltZ0, beltZ1, machineGroup, machineBody, hopperHit, rollers, statusLight, machineGlow };
+  return { idx, root, x, z, w, d, h, beltZ0, beltZ1, beltDrawLen, beltTex, beltRepeatY, machineGroup, machineBody, procMeshes, hopperHalo, hopperHit, rollers, statusLight, machineGlow };
 }
 
 const shredders = [
@@ -320,6 +388,17 @@ const shredders = [
   createShredder(1, MACHINE2.x, MACHINE2.z, -4.6),
 ];
 shredders[1].root.visible = false;
+
+loadHeroModel('./assets/models/shredder.glb', (gltf) => {
+  heroTemplates.shredder = gltf.scene;
+  for (const sh of shredders) {
+    for (const m of sh.procMeshes) m.visible = false;
+    const model = gltf.scene.clone(true);
+    sh.machineGroup.add(model);
+    sh.heroModel = model;
+    sh.statusLight.position.set(1.2, 1.72, 1.2);
+  }
+});
 
 // ---------- Schmelzofen (r8) & Hydraulik-Schrottpresse (r4 / r11) ----------
 const FURNACE = { x: 10.4, z: 2.2, w: 2.0, d: 2.6 };
@@ -333,11 +412,13 @@ const furnace = (function createFurnace() {
   const hzMat = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 });
   hzMat.map.repeat.set(4, 1);
 
+  const procMeshes = [];
   const fbox = (w, h, d, mat, x, y, z) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     m.castShadow = m.receiveShadow = true;
     root.add(m);
+    procMeshes.push(m);
     return m;
   };
 
@@ -360,18 +441,30 @@ const furnace = (function createFurnace() {
   stack.position.set(0.25, 5.7, -0.35);
   stack.castShadow = stack.receiveShadow = true;
   root.add(stack);
+  procMeshes.push(stack);
   const stackRing = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.35, 10), orangeMat);
   stackRing.position.set(0.25, 8.75, -0.35);
   root.add(stackRing);
+  procMeshes.push(stackRing);
 
   const fireLight = new THREE.PointLight(0xff5500, 14, 11);
   fireLight.position.set(-1.35, 1.2, 0);
   root.add(fireLight);
+  const mouthHalo = addGlowHalo(root, { color: 0xff8a24, size: 2.3, opacity: 0.55, pos: [-FURNACE.w / 2 - 0.14, 1.02, 0] });
+  const hoodHalo = addGlowHalo(root, { color: 0xffaa33, size: 1.75, opacity: 0.36, pos: [-1.9, 1.30, 0] });
+  addContactShadow(root, -0.2, 0, FURNACE.w + 1.3, FURNACE.d + 1.1, 0.44);
 
   root.visible = false;
   scene.add(root);
-  return { root, fireLight, fireMat, fireMouth, hoodGlow, x: FURNACE.x, z: FURNACE.z };
+  return { root, procMeshes, fireLight, fireMat, fireMouth, hoodGlow, mouthHalo, hoodHalo, x: FURNACE.x, z: FURNACE.z, heroModel: null };
 })();
+
+loadHeroModel('./assets/models/furnace.glb', (gltf) => {
+  heroTemplates.furnace = gltf.scene;
+  for (const m of furnace.procMeshes) m.visible = false;
+  furnace.root.add(gltf.scene);
+  furnace.heroModel = gltf.scene;
+});
 
 const PRESS = { x: -8.5, z: -7.0, w: 2.6, d: 2.4 };
 const press = (function createHydraulicPress() {
@@ -384,11 +477,13 @@ const press = (function createHydraulicPress() {
   const hzMat = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 });
   hzMat.map.repeat.set(4, 1);
 
-  const pbox = (w, h, d, mat, x, y, z, parent = root) => {
+  const procMeshes = [];
+  const pbox = (w, h, d, mat, x, y, z, parent = root, trackProc = true) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     m.castShadow = m.receiveShadow = true;
     parent.add(m);
+    if (trackProc) procMeshes.push(m);
     return m;
   };
 
@@ -409,16 +504,18 @@ const press = (function createHydraulicPress() {
   cyl.position.set(0, 3.72, 0);
   cyl.castShadow = true;
   root.add(cyl);
+  procMeshes.push(cyl);
 
   const ramGroup = new THREE.Group();
   ramGroup.position.set(0, 1.8, 0);
   root.add(ramGroup);
+  procMeshes.push(ramGroup);
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.85, 10), chromeMat);
   rod.position.set(0, 0.95, 0);
   rod.castShadow = true;
   ramGroup.add(rod);
-  pbox(1.38, 0.42, 1.38, yellowMat, 0, 0.0, 0, ramGroup);
-  pbox(1.42, 0.14, 1.42, darkMat, 0, -0.24, 0, ramGroup);
+  pbox(1.38, 0.42, 1.38, yellowMat, 0, 0.0, 0, ramGroup, false);
+  pbox(1.42, 0.14, 1.42, darkMat, 0, -0.24, 0, ramGroup, false);
 
   // Verdichtetes Schrott-Paket auf dem Amboss
   const baleMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.45, metalness: 0.65 });
@@ -428,46 +525,44 @@ const press = (function createHydraulicPress() {
   root.add(baleMesh);
 
   // Status-Lampe & Hitbox für manuelles Befüllen / Sauger-Kanone
-  const statusLight = pbox(0.26, 0.26, 0.26, new THREE.MeshStandardMaterial({ color: 0x22ff66, emissive: 0x22ff66, emissiveIntensity: 0.9 }), 1.02, 3.55, 0.25);
+  const statusLight = pbox(0.26, 0.26, 0.26, new THREE.MeshStandardMaterial({ color: 0x22ff66, emissive: 0x22ff66, emissiveIntensity: 0.9 }), 1.02, 3.55, 0.25, root, false);
   const hit = new THREE.Mesh(new THREE.BoxGeometry(PRESS.w, 2.3, PRESS.d), new THREE.MeshBasicMaterial({ visible: false }));
   hit.position.set(0, 1.3, 0);
   hit.userData.press = true;
   root.add(hit);
+  addContactShadow(root, 0, 0.1, PRESS.w + 1.1, PRESS.d + 1.1, 0.44);
 
   root.visible = false;
   scene.add(root);
-  return { root, ramGroup, baleMesh, statusLight, hit, x: PRESS.x, z: PRESS.z };
+  return { root, procMeshes, ramGroup, baleMesh, statusLight, hit, x: PRESS.x, z: PRESS.z, heroModel: null, heroHead: null };
 })();
+
+loadHeroModel('./assets/models/press.glb', (gltf) => {
+  heroTemplates.press = gltf.scene;
+  for (const m of press.procMeshes) m.visible = false;
+  press.root.add(gltf.scene);
+  press.heroModel = gltf.scene;
+  press.heroHead = gltf.scene.getObjectByName('PressHead') || null;
+  press.statusLight.position.set(1.05, 3.50, 0.25);
+});
 
 // Boden-Förderband von Lieferzone (0, -10) Richtung Schredder (6.5, -2)
 const HALL_CONVEYOR = { x0: 0, z0: -10, x1: 6.5, z1: -2 };
 const hallBeltDx = HALL_CONVEYOR.x1 - HALL_CONVEYOR.x0;
 const hallBeltDz = HALL_CONVEYOR.z1 - HALL_CONVEYOR.z0;
 const hallBeltLen = Math.hypot(hallBeltDx, hallBeltDz);
-const hallBeltTex = (() => {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#363b42';
-  g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = '#f5c518';
-  g.lineWidth = 12;
-  for (const y of [32, 96]) {
-    g.beginPath();
-    g.moveTo(16, y - 24); g.lineTo(64, y + 14); g.lineTo(112, y - 24);
-    g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(1, Math.round(hallBeltLen / 1.4));
-  return t;
-})();
+const hallBeltRepeatY = Math.max(1, Math.round(hallBeltLen / 1.4));
+const hallBeltTex = conveyorBeltTexture();
+hallBeltTex.repeat.set(1, hallBeltRepeatY);
+const hallBeltRollers = [];
 const hallConveyorGroup = new THREE.Group();
 hallConveyorGroup.position.set((HALL_CONVEYOR.x0 + HALL_CONVEYOR.x1) / 2, 0, (HALL_CONVEYOR.z0 + HALL_CONVEYOR.z1) / 2);
 hallConveyorGroup.rotation.y = Math.atan2(hallBeltDx, hallBeltDz);
 (() => {
   const railMat = new THREE.MeshStandardMaterial({ color: 0x24282e, roughness: 0.6, metalness: 0.4 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.5, metalness: 0.2 });
+  const rollerGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.42, 12);
+  const rollerMat = new THREE.MeshStandardMaterial({ color: 0xb8c2cc, roughness: 0.28, metalness: 0.85 });
   const track = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.09, hallBeltLen), new THREE.MeshStandardMaterial({ map: hallBeltTex, roughness: 0.7 }));
   track.position.y = 0.05;
   track.receiveShadow = true;
@@ -479,6 +574,14 @@ hallConveyorGroup.rotation.y = Math.atan2(hallBeltDx, hallBeltDz);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, hallBeltLen), trimMat);
     cap.position.set(sx, 0.18, 0);
     hallConveyorGroup.add(cap);
+  }
+  for (const rz of [-hallBeltLen / 2 - 0.02, hallBeltLen / 2 + 0.12]) {
+    const roller = new THREE.Mesh(rollerGeo, rollerMat);
+    roller.rotation.z = Math.PI / 2;
+    roller.position.set(0, 0.08, rz);
+    roller.castShadow = roller.receiveShadow = true;
+    hallConveyorGroup.add(roller);
+    hallBeltRollers.push(roller);
   }
   const chute = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 0.5), trimMat);
   chute.position.set(0, 0.25, hallBeltLen / 2 - 0.15);
@@ -504,7 +607,7 @@ for (const t of scrapTypes) {
 const scrapGeo = {
   canBody: new THREE.CylinderGeometry(0.16, 0.16, 0.34, 12),
   canLid: new THREE.CylinderGeometry(0.168, 0.168, 0.032, 12),
-  canBand: new THREE.CylinderGeometry(0.165, 0.165, 0.16, 12),
+  canBand: new THREE.CylinderGeometry(0.165, 0.165, 0.21, 12, 1, true),
   motorBody: new THREE.BoxGeometry(0.36, 0.34, 0.38),
   motorShaft: new THREE.CylinderGeometry(0.055, 0.055, 0.58, 10),
   motorCoil: new THREE.TorusGeometry(0.165, 0.044, 6, 12),
@@ -513,8 +616,9 @@ const scrapGeo = {
   chip: new THREE.BoxGeometry(0.16, 0.055, 0.16),
 };
 const canMetalMat = new THREE.MeshStandardMaterial({ color: 0xd2dae2, roughness: 0.28, metalness: 0.8 });
-const canBandMats = [0x9b4dff, 0xf5c518, 0x28d7ff, 0xe64539].map(
-  (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.38, metalness: 0.15 })
+const canLabelTextures = createCanLabelTextures();
+const canBandMats = canLabelTextures.map(
+  (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.36, metalness: 0.15 })
 );
 const motorCaseMat = new THREE.MeshStandardMaterial({ color: 0x3b4859, roughness: 0.45, metalness: 0.5 });
 const copperCoilMat = new THREE.MeshStandardMaterial({ color: 0xe86c1e, emissive: 0x3a1400, roughness: 0.28, metalness: 0.78 });
@@ -963,6 +1067,7 @@ const vacDark = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.5
 const vacCyan = new THREE.MeshStandardMaterial({ color: 0x28d7ff, emissive: 0x0b7b9e, emissiveIntensity: 0.8, roughness: 0.25, metalness: 0.4 });
 const vacRingMat = new THREE.MeshStandardMaterial({ color: 0xb8f6ff, emissive: 0x22dcff, emissiveIntensity: 1.3, roughness: 0.18, metalness: 0.2 });
 
+const vacProcMeshes = [];
 const vacBody = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.24, 0.48), vacOrange);
 const vacShell = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.11, 0.40), vacWhite);
 vacShell.position.set(0, 0.08, -0.02);
@@ -984,17 +1089,34 @@ for (const rz of [-0.23, -0.35, -0.47]) {
   const ring = new THREE.Mesh(vacRingGeo, vacRingMat);
   ring.position.set(0, 0.01, rz);
   vacuumModel.add(ring);
+  vacProcMeshes.push(ring);
 }
 const vacGrip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.18, 0.11), vacDark);
 vacGrip.position.set(0, -0.15, 0.10);
 vacGrip.rotation.x = 0.25;
 const nozzleTip = new THREE.Object3D();
 nozzleTip.position.set(0, 0.01, -0.66);
+const vacNozzleHalo = addGlowHalo(vacuumModel, { color: 0x38ecff, size: 0.40, opacity: 0.50, pos: [0, 0.01, -0.63] });
+vacProcMeshes.push(vacBody, vacShell, vacBarrel, vacTip, vacTank, vacGrip);
 vacuumModel.add(vacBody, vacShell, vacBarrel, vacTip, vacTank, vFill, vacGrip, nozzleTip);
 vacuumModel.position.set(0.40, -0.34, -0.72);
 vacuumModel.rotation.set(0.08, 0.08, 0);
 vacuumModel.visible = false;
 camera.add(vacuumModel);
+
+let vacHeroGlowMat = null;
+loadHeroModel('./assets/models/vacuum_cannon.glb', (gltf) => {
+  heroTemplates.vacuum_cannon = gltf.scene;
+  for (const m of vacProcMeshes) m.visible = false;
+  gltf.scene.scale.setScalar(0.92);
+  vacuumModel.add(gltf.scene);
+  vacuumModel.userData.heroModel = gltf.scene;
+  vFill.position.set(0, 0.22, 0.046);
+  nozzleTip.position.set(0, 0.028, -0.70);
+  vacNozzleHalo.position.set(0, 0.028, -0.69);
+  const muzzle = gltf.scene.getObjectByName('MuzzleGlow');
+  if (muzzle && muzzle.isMesh && muzzle.material) vacHeroGlowMat = muzzle.material;
+});
 
 function updateToolLayout() {
   const portrait = camera.aspect < 1;
@@ -1027,14 +1149,34 @@ const botBodyMat = new THREE.MeshStandardMaterial({ color: 0x3aa0ff, roughness: 
 const botWheelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.7, metalness: 0.3 });
 const botTrayMat = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.5, metalness: 0.2 });
 
+function applyHeroBotModel(bot) {
+  if (!heroTemplates.collector_bot || bot.heroModel) return;
+  for (const m of bot.procMeshes) m.visible = false;
+  const model = heroTemplates.collector_bot.clone(true);
+  model.rotation.y = Math.PI;   // Visier & Schaufel zeigen im GLB nach -Z -> auf +Z (Fahrtrichtung) drehen
+  const beacon = model.getObjectByName('Beacon');
+  if (beacon && beacon.isMesh && beacon.material) {
+    const prevHex = bot.ledMat ? bot.ledMat.emissive.getHex() : 0x22ff66;
+    beacon.material = beacon.material.clone();
+    beacon.material.emissive.setHex(prevHex);
+    bot.ledMat = beacon.material;
+  }
+  bot.mesh.add(model);
+  bot.heroModel = model;
+  if (bot.carriedMesh) bot.carriedMesh.position.y = 0.66;
+}
+
 function createBot(idx) {
   const mesh = new THREE.Group();
+  const procMeshes = [];
   const body = new THREE.Mesh(botBodyGeo, botBodyMat);
   body.position.y = 0.26; body.castShadow = body.receiveShadow = true;
   mesh.add(body);
+  procMeshes.push(body);
   const tray = new THREE.Mesh(botTrayGeo, botTrayMat);
   tray.position.y = 0.44; tray.castShadow = true;
   mesh.add(tray);
+  procMeshes.push(tray);
   for (const sx of [-0.36, 0.36]) {
     for (const sz of [-0.24, 0.24]) {
       const w = new THREE.Mesh(botWheelGeo, botWheelMat);
@@ -1042,21 +1184,31 @@ function createBot(idx) {
       w.position.set(sx, 0.14, sz);
       w.castShadow = true;
       mesh.add(w);
+      procMeshes.push(w);
     }
   }
   const ant = new THREE.Mesh(botAntGeo, botWheelMat);
   ant.position.set(-0.22, 0.58, -0.26);
   mesh.add(ant);
+  procMeshes.push(ant);
   const ledMat = new THREE.MeshStandardMaterial({ color: 0x22ff66, emissive: 0x22ff66, emissiveIntensity: 0.8 });
   const led = new THREE.Mesh(botLedGeo, ledMat);
   led.position.set(-0.22, 0.78, -0.26);
   mesh.add(led);
+  procMeshes.push(led);
 
   const hx = 5.0, hz = 0.5 + idx * 1.4;
   mesh.position.set(hx, 0, hz);
   scene.add(mesh);
-  return { idx, mesh, ledMat, x: hx, z: hz, homeX: hx, homeZ: hz, mode: 'idle', targetObj: null, carrying: null, carriedMesh: null };
+  const bot = { idx, mesh, procMeshes, ledMat, x: hx, z: hz, homeX: hx, homeZ: hz, mode: 'idle', targetObj: null, carrying: null, carriedMesh: null, heroModel: null };
+  applyHeroBotModel(bot);
+  return bot;
 }
+
+loadHeroModel('./assets/models/collector_bot.glb', (gltf) => {
+  heroTemplates.collector_bot = gltf.scene;
+  for (const bot of bots) applyHeroBotModel(bot);
+});
 
 function syncBots() {
   const count = Math.max(0, Math.round(stat('botCount')));
@@ -1370,6 +1522,8 @@ function tick(dt) {
   const vacTargetRotX = vacActive ? 0.08 + Math.sin(nowSec * 24) * 0.026 : 0.08;
   vacuumModel.rotation.x += (vacTargetRotX - vacuumModel.rotation.x) * Math.min(1, dt * 16);
   vacRingMat.emissiveIntensity = vacActive ? 1.8 + Math.sin(nowSec * 20) * 0.65 : 1.15;
+  const vacHaloScale = vacActive ? 0.52 + Math.sin(nowSec * 22) * 0.07 : 0.38;
+  vacNozzleHalo.scale.set(vacHaloScale, vacHaloScale, 1);
   if (vacActive) {
     const vacRange = stat('reach') + vacPow * 3;
     camera.updateMatrixWorld();
@@ -1471,10 +1625,11 @@ function tick(dt) {
   // 5. Boden-Förderband in der Halle
   const convSpeed = stat('conveyorSpeed');
   if (convSpeed > 0) {
-    hallBeltTex.offset.y -= convSpeed * dt * 0.65;
     const len2 = hallBeltDx * hallBeltDx + hallBeltDz * hallBeltDz;
     const ux = hallBeltDx / hallBeltLen, uz = hallBeltDz / hallBeltLen;
     const moveSpd = convSpeed * 1.8;
+    hallBeltTex.offset.y = (hallBeltTex.offset.y + (moveSpd / hallBeltLen) * hallBeltRepeatY * dt) % 1;
+    for (const r of hallBeltRollers) r.rotation.x += (moveSpd / 0.08) * dt;
     for (const g of [...floorScrap]) {
       if (g.userData.falling || g.userData.carriedByBot) continue;
       const t = Math.max(0, Math.min(1, ((g.position.x - HALL_CONVEYOR.x0) * hallBeltDx + (g.position.z - HALL_CONVEYOR.z0) * hallBeltDz) / len2));
@@ -1550,7 +1705,7 @@ function tick(dt) {
             if (idx !== -1) floorScrap.splice(idx, 1);
             scene.remove(g);
             g.userData.carriedByBot = true;
-            g.position.set(0, 0.54, 0);
+            g.position.set(0, bot.heroModel ? 0.66 : 0.54, 0);
             g.rotation.set(0, 0, 0);
             bot.mesh.add(g);
             bot.carriedMesh = g;
@@ -1592,11 +1747,16 @@ function tick(dt) {
   if (furnace.root.visible) {
     furnace.fireLight.intensity = 13 + Math.sin(nowSec * 9) * 3.5 + Math.cos(nowSec * 17) * 1.5;
     furnace.fireMat.emissiveIntensity = 1.7 + Math.sin(nowSec * 8) * 0.4;
+    const fPulse = 1 + Math.sin(nowSec * 9) * 0.08;
+    furnace.mouthHalo.scale.set(2.3 * fPulse, 2.3 * fPulse, 1);
+    furnace.hoodHalo.scale.set(1.75 * fPulse, 1.75 * fPulse, 1);
     if (Math.random() < 0.35) {
       sparks.emit(furnace.x - 1.05 + rand(-0.2, 0.2), rand(0.7, 1.3), furnace.z + rand(-0.4, 0.4), rand(-0.8, 0.2), rand(1.2, 2.6), rand(-0.4, 0.4), 0.55, 0xff7a1a);
     }
     if (Math.random() < 0.25) {
-      sparks.emit(furnace.x + 0.25 + rand(-0.15, 0.15), 8.9, furnace.z - 0.35 + rand(-0.15, 0.15), rand(-0.25, 0.25), rand(0.8, 1.6), rand(-0.25, 0.25), 0.65, 0xff9d2e);
+      const chY = furnace.heroModel ? 5.95 : 8.9;
+      const chZ = furnace.z + (furnace.heroModel ? 0 : -0.35);
+      sparks.emit(furnace.x + 0.20 + rand(-0.15, 0.15), chY, chZ + rand(-0.15, 0.15), rand(-0.25, 0.25), rand(0.8, 1.6), rand(-0.25, 0.25), 0.65, 0xff9d2e);
     }
   }
 
@@ -1635,9 +1795,10 @@ function tick(dt) {
       ramY = 0.84 + k * 0.12;
     }
     press.ramGroup.position.y = ramY;
+    if (press.heroHead) press.heroHead.position.y = ramY + 0.22;
     const squash = Math.max(0.38, Math.min(1, (ramY - 0.62) / 0.52));
     press.baleMesh.scale.y = squash;
-    press.baleMesh.position.y = 0.56 + 0.24 * squash;
+    press.baleMesh.position.y = (press.heroModel ? 0.77 : 0.56) + 0.24 * squash;
     press.statusLight.material.emissive.setHex(state.pressCurrent || state.pressQueue.length ? 0xff9a00 : 0x22ff66);
 
     if (state.pressPhase >= 0.72 && !state.pressImpacted) {
@@ -1672,6 +1833,9 @@ function tick(dt) {
   for (let si = 0; si < activeShredders; si++) {
     const sh = shredders[si];
     const slot = shredderSlots[si];
+    sh.beltTex.offset.y = (sh.beltTex.offset.y + (1.6 / sh.beltDrawLen) * sh.beltRepeatY * dt) % 1;
+    const hPulse = state[slot.cKey] ? 4.1 + Math.sin(nowSec * 14 + si) * 0.22 : 3.7;
+    sh.hopperHalo.scale.set(hPulse, hPulse, 1);
     const ownQ = state[slot.qKey];
     const otherQ = si === 0 ? state.queue2 : state.queue;
     if (!state[slot.cKey]) {
@@ -1934,7 +2098,7 @@ requestAnimationFrame(frame);
 
 // Für automatische Tests: Schleife anhalten und von Hand steppen.
 window.__game = {
-  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, furnace, press, bots, renderer, addShake,
+  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, furnace, press, bots, renderer, addShake, heroTemplates, vacuumModel,
   manual(v = true) { manual = v; },
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderer.render(scene, camera); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },

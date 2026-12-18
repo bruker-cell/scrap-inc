@@ -138,6 +138,155 @@ function zoneDecal() {
   return tex(c, false);
 }
 
+// ---------- Phase-1 Optik-Helfer (geteilte Texturen/Geometrien, niedrige Draw-Calls) ----------
+const haloTex = (() => {
+  const [c, g] = canvas(128, 128);
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.26, 'rgba(255,255,255,0.62)');
+  gr.addColorStop(0.62, 'rgba(255,255,255,0.16)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const haloMatCache = new Map();
+
+/** Fügt ein weiches additives Glow-Sprite als Kind von `parent` hinzu. */
+export function addGlowHalo(parent, { color = 0xffffff, size = 1.2, opacity = 0.45, pos = [0, 0, 0] } = {}) {
+  const op = Number.isFinite(opacity) ? opacity : 0.45;
+  const sz = Number.isFinite(size) ? size : 1.2;
+  const key = `${color}_${op.toFixed(2)}`;
+  let mat = haloMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.SpriteMaterial({
+      map: haloTex,
+      color,
+      transparent: true,
+      opacity: op,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    haloMatCache.set(key, mat);
+  }
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(sz, sz, 1);
+  if (Array.isArray(pos)) {
+    sprite.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+  } else if (pos && typeof pos === 'object') {
+    sprite.position.set(pos.x || 0, pos.y || 0, pos.z || 0);
+  }
+  parent.add(sprite);
+  return sprite;
+}
+
+const contactShadowTex = (() => {
+  const [c, g] = canvas(128, 128);
+  const gr = g.createRadialGradient(64, 64, 6, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(8,10,14,0.92)');
+  gr.addColorStop(0.5, 'rgba(8,10,14,0.52)');
+  gr.addColorStop(1, 'rgba(8,10,14,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+})();
+const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+const shadowMatCache = new Map();
+
+/** Platziert einen weichen Kontakt-Schatten knapp über dem Boden (geteilte Textur & Geometrie). */
+export function addContactShadow(scene, x, z, w, d, opacity = 0.38) {
+  const op = Number.isFinite(opacity) ? opacity : 0.38;
+  const key = op.toFixed(2);
+  let mat = shadowMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      opacity: op,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    shadowMatCache.set(key, mat);
+  }
+  const m = new THREE.Mesh(contactShadowGeo, mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(x || 0, 0.012, z || 0);
+  m.scale.set(w || 1, d || 1, 1);
+  scene.add(m);
+  return m;
+}
+
+let cachedCanLabels = null;
+/** Liefert 4 gecachte Comic-Dosen-Etiketten als CanvasTexture-Array. */
+export function createCanLabelTextures() {
+  if (cachedCanLabels) return cachedCanLabels;
+  const defs = [
+    { label: 'TURBO',  bg: '#8a34ff', accent: '#ffd24a', fg: '#ffe95c', stripe: '#5414b8' },
+    { label: 'KUPFER', bg: '#f27d1a', accent: '#ffffff', fg: '#ffffff', stripe: '#b84905' },
+    { label: 'VOLT',   bg: '#1fd6ff', accent: '#14171c', fg: '#e6fcff', stripe: '#0b7ea8' },
+    { label: 'MEGA',   bg: '#e6392e', accent: '#ffe135', fg: '#ffe95c', stripe: '#9e1912' },
+  ];
+  cachedCanLabels = defs.map(({ label, bg, accent, fg, stripe }) => {
+    const [c, g] = canvas(512, 128);
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 128);
+    // Diagonale Comic-Streifen
+    g.fillStyle = stripe;
+    for (let x = -64; x < 576; x += 64) {
+      g.beginPath();
+      g.moveTo(x, 128); g.lineTo(x + 26, 128); g.lineTo(x + 62, 0); g.lineTo(x + 36, 0);
+      g.closePath(); g.fill();
+    }
+    // Oben/unten Banderolen + schwarze Umrandung
+    g.fillStyle = accent;
+    g.fillRect(0, 0, 512, 16);
+    g.fillRect(0, 112, 512, 16);
+    g.fillStyle = '#14171c';
+    g.fillRect(0, 15, 512, 5);
+    g.fillRect(0, 108, 512, 5);
+    // Etikett auf Vorder- und Rückseite (u = 0..0.5 & 0.5..1)
+    g.font = '900 54px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const cx of [128, 384]) {
+      g.fillStyle = '#14171c';
+      g.fillRect(cx - 104, 30, 208, 68);
+      g.strokeStyle = accent; g.lineWidth = 4;
+      g.strokeRect(cx - 102, 32, 204, 64);
+      g.lineWidth = 8; g.strokeStyle = '#14171c';
+      g.strokeText(label, cx, 66);
+      g.fillStyle = fg;
+      g.fillText(label, cx, 66);
+    }
+    return tex(c, true);
+  });
+  return cachedCanLabels;
+}
+
+let cachedBeltCanvas = null;
+/** Liefert eine wiederholbare Laufband-Textur (eigene Texture-Instanz pro Band für unabhängiges Scrolling). */
+export function conveyorBeltTexture() {
+  if (!cachedBeltCanvas) {
+    const [c, g] = canvas(128, 128);
+    g.fillStyle = '#252a30'; g.fillRect(0, 0, 128, 128);
+    // Seitliche Gummikanten
+    g.fillStyle = '#181c20'; g.fillRect(0, 0, 10, 128); g.fillRect(118, 0, 10, 128);
+    g.fillStyle = '#535c68'; g.fillRect(10, 0, 3, 128); g.fillRect(115, 0, 3, 128);
+    // Gummi-Querrippen
+    g.fillStyle = '#363d47';
+    for (let y = 0; y < 128; y += 32) g.fillRect(14, y, 100, 6);
+    // Gelb-graue Laufrichtungs-Pfeile (zeigen nach +y im Canvas = +Z auf Box-Oberseite)
+    for (const y of [32, 96]) {
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.strokeStyle = '#6f7782'; g.lineWidth = 14;
+      g.beginPath(); g.moveTo(24, y - 20); g.lineTo(64, y + 12); g.lineTo(104, y - 20); g.stroke();
+      g.strokeStyle = '#f5c518'; g.lineWidth = 8;
+      g.beginPath(); g.moveTo(24, y - 20); g.lineTo(64, y + 12); g.lineTo(104, y - 20); g.stroke();
+    }
+    cachedBeltCanvas = c;
+  }
+  return tex(cachedBeltCanvas, true);
+}
+
 // ---------- Deko ----------
 // Liefert Kollisionsrechtecke der Deko zurück.
 export function buildProps(scene, { ROOM, GATE, EL }) {
@@ -165,11 +314,13 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   // Fässer
   const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.1, 16);
   const ringGeo = new THREE.TorusGeometry(0.43, 0.025, 6, 16);
+  const barrelRingMat = mat(0x1c1c1c, 0.5, 0.6);
   const barrels = [[-10.4, 12.6, 0xc4412a], [-9.3, 12.9, 0x2f6fb5], [-10.1, 11.5, 0xf5c518], [10.8, 13, 0xc4412a], [10.9, 11.8, 0x3fa56a], [-10.6, -12.5, 0x2f6fb5], [-9.5, -12.8, 0xc4412a]];
   for (const [x, z, col] of barrels) {
     const b = add(new THREE.Mesh(barrelGeo, mat(col, 0.45, 0.5)));
     b.position.set(x, 0.55, z);
-    for (const y of [-0.3, 0.3]) { const r = add(new THREE.Mesh(ringGeo, mat(0x1c1c1c, 0.5, 0.6)), false); r.rotation.x = Math.PI / 2; r.position.set(0, y, 0); b.add(r); }
+    for (const y of [-0.3, 0.3]) { const r = add(new THREE.Mesh(ringGeo, barrelRingMat), false); r.rotation.x = Math.PI / 2; r.position.set(0, y, 0); b.add(r); }
+    addContactShadow(scene, x, z, 1.35, 1.35, 0.36);
     colliders.push({ x0: x - 0.55, x1: x + 0.55, z0: z - 0.55, z1: z + 0.55 });
   }
   // Kisten
@@ -179,7 +330,10 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     const m = add(new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat));
     m.position.set(x, y + s / 2, z);
     m.rotation.y = rand(-0.2, 0.2);
-    if (y === 0) colliders.push({ x0: x - s / 2 - 0.1, x1: x + s / 2 + 0.1, z0: z - s / 2 - 0.1, z1: z + s / 2 + 0.1 });
+    if (y === 0) {
+      addContactShadow(scene, x, z, s * 1.45, s * 1.45, 0.38);
+      colliders.push({ x0: x - s / 2 - 0.1, x1: x + s / 2 + 0.1, z0: z - s / 2 - 0.1, z1: z + s / 2 + 0.1 });
+    }
   }
 
   // Dicke blaue Industrie-Rohre mit leuchtenden Cyan/Weiß-LED-Ringen (wiederverwendete Geometrien & Materialien)
@@ -196,11 +350,12 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const ledTorusGeo = new THREE.TorusGeometry(pipeRadius + 0.03, 0.055, 8, 16);
   const flangeGeo = new THREE.CylinderGeometry(pipeRadius + 0.08, pipeRadius + 0.08, 0.16, 12);
 
-  const addLedCollar = (parent, yLocal) => {
+  const addLedCollar = (parent, yLocal, withHalo = false) => {
     const led = new THREE.Mesh(ledTorusGeo, ledRingMat);
     led.rotation.x = Math.PI / 2;
     led.position.y = yLocal;
     parent.add(led);
+    if (withHalo) addGlowHalo(parent, { color: 0xa4f2ff, size: 1.45, opacity: 0.26, pos: [0, yLocal, 0] });
   };
   const addFlange = (parent, yLocal) => {
     const f = new THREE.Mesh(flangeGeo, flangeMat);
@@ -221,22 +376,22 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   for (const [vx, vz] of vertPositions) {
     const vp = add(new THREE.Mesh(vertGeo, bluePipeMat));
     vp.position.set(vx, ROOM.h / 2, vz);
-    for (const ly of [-3.2, 0.2, 3.2]) addLedCollar(vp, ly);
+    for (const ly of [-3.2, 0.2, 3.2]) addLedCollar(vp, ly, ly === 0.2);
     for (const fy of [-4.4, -1.5, 1.7, 4.5]) addFlange(vp, fy);
   }
 
   // Horizontale Wand- und Deckenrohre (ebenfalls dick blau mit LED-Ringen)
-  const hPipe = (len, x, y, z, axis) => {
+  const hPipe = (len, x, y, z, axis, haloIndices = null) => {
     const p = add(new THREE.Mesh(new THREE.CylinderGeometry(pipeRadius * 0.9, pipeRadius * 0.9, len, 12), bluePipeMat));
     p.position.set(x, y, z);
     if (axis === 'x') p.rotation.z = Math.PI / 2; else p.rotation.x = Math.PI / 2;
     const step = 6;
     for (let k = -Math.floor(len / (step * 2)); k <= Math.floor(len / (step * 2)); k++) {
       addFlange(p, k * step);
-      addLedCollar(p, k * step + 1.8);
+      addLedCollar(p, k * step + 1.8, haloIndices ? haloIndices.includes(k) : false);
     }
   };
-  hPipe(ROOM.x * 2 - 1.6, 0, 8.6, -ROOM.z + 0.55, 'x');
+  hPipe(ROOM.x * 2 - 1.6, 0, 8.6, -ROOM.z + 0.55, 'x', [-1, 1]);
   hPipe(ROOM.z * 2 - 1.6, ROOM.x - 0.55, 8.2, 0, 'z');
   hPipe(ROOM.z * 2 - 1.6, -ROOM.x + 0.55, 8.2, 0, 'z');
   hPipe(ROOM.x * 2 - 1.6, 0, ROOM.h - 0.55, -7.2, 'x');
@@ -244,20 +399,25 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
 
   // Deckenträger und Hängelampen
   const beamMat = mat(0x2b2f36, 0.7, 0.4);
+  const beamGeo = new THREE.BoxGeometry(ROOM.x * 2, 0.45, 0.45);
   for (const z of [-11, -3.5, 4, 11.5]) {
-    const b = add(new THREE.Mesh(new THREE.BoxGeometry(ROOM.x * 2, 0.45, 0.45), beamMat));
+    const b = add(new THREE.Mesh(beamGeo, beamMat));
     b.position.set(0, ROOM.h - 0.4, z);
   }
   const shadeGeo = new THREE.ConeGeometry(0.7, 0.5, 14, 1, true);
   const shadeMat = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide });
+  const bulbGeo = new THREE.SphereGeometry(0.18, 10, 8);
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff1c9 });
+  const cordGeo = new THREE.CylinderGeometry(0.02, 0.02, 1.4, 5);
+  const cordMat = mat(0x111111);
   for (const x of [-6, 6]) for (const z of [-7.5, 0.5, 8]) {
     const sh = add(new THREE.Mesh(shadeGeo, shadeMat), false);
     sh.position.set(x, ROOM.h - 1.7, z);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), bulbMat);
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
     bulb.position.y = -0.18; sh.add(bulb);
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.4, 5), mat(0x111111));
+    const cord = new THREE.Mesh(cordGeo, cordMat);
     cord.position.y = 0.95; sh.add(cord);
+    addGlowHalo(sh, { color: 0xffcf70, size: 2.3, opacity: 0.42, pos: [0, -0.22, 0] });
   }
 
   // 3 bunte Retro-Fabrik-Poster (links, rechts, hinten)
