@@ -1,5 +1,5 @@
 """
-Headless Blender 4.x Script: Generiert 5 stilisierte, gefaste Low-Poly-Hero-Assets
+Headless Blender 4.x Script: Generiert 6 stilisierte, gefaste Low-Poly-Hero-Assets
 für SCHROTTWERK im Can-'Em-All / Lost-Bitcoin-Stil und exportiert jeweils .blend + .glb.
 
 Aufruf:
@@ -50,36 +50,36 @@ def shade_auto(obj):
         p.use_smooth = True
 
 
-def add_box(name, size, loc, mat, bevel=0.04, rot=(0, 0, 0)):
+def add_box(name, size, loc, mat, bevel=0.04, rot=(0, 0, 0), bevel_segs=2):
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc, rotation=rot)
     obj = bpy.context.active_object
     obj.name = name
     obj.scale = size
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     if bevel > 0:
-        add_bevel(obj, width=bevel, segments=2)
+        add_bevel(obj, width=bevel, segments=bevel_segs)
     obj.data.materials.append(mat)
     shade_auto(obj)
     return obj
 
 
-def add_cyl(name, radius, depth, loc, mat, verts=20, rot=(0, 0, 0), bevel=0.015):
+def add_cyl(name, radius, depth, loc, mat, verts=20, rot=(0, 0, 0), bevel=0.015, bevel_segs=2):
     bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot)
     obj = bpy.context.active_object
     obj.name = name
     if bevel > 0:
-        add_bevel(obj, width=bevel, segments=2)
+        add_bevel(obj, width=bevel, segments=bevel_segs)
     obj.data.materials.append(mat)
     shade_auto(obj)
     return obj
 
 
-def add_cone(name, r1, r2, depth, loc, mat, verts=20, rot=(0, 0, 0), bevel=0.015):
+def add_cone(name, r1, r2, depth, loc, mat, verts=20, rot=(0, 0, 0), bevel=0.015, bevel_segs=2):
     bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc, rotation=rot)
     obj = bpy.context.active_object
     obj.name = name
     if bevel > 0:
-        add_bevel(obj, width=bevel, segments=2)
+        add_bevel(obj, width=bevel, segments=bevel_segs)
     obj.data.materials.append(mat)
     shade_auto(obj)
     return obj
@@ -133,8 +133,8 @@ def build_vacuum_cannon():
     m_white = make_mat("VacWhite", (0.94, 0.94, 0.96, 1.0), roughness=0.32, metallic=0.10)
     m_dark = make_mat("VacDark", (0.14, 0.16, 0.19, 1.0), roughness=0.45, metallic=0.65)
     m_chrome = make_mat("VacChrome", (0.78, 0.82, 0.88, 1.0), roughness=0.22, metallic=0.88)
-    m_cyan = make_mat("VacCyanGlow", (0.18, 0.92, 1.0, 1.0), roughness=0.15, metallic=0.1,
-                      emission=(0.15, 0.88, 1.0, 1.0), emission_strength=2.6)
+    m_cyan = make_mat("VacCyanGlow", (0.04, 0.72, 1.0, 1.0), roughness=0.15, metallic=0.1,
+                      emission=(0.04, 0.78, 1.0, 1.0), emission_strength=1.8)
     m_glass = make_mat("VacGlass", (0.16, 0.24, 0.30, 1.0), roughness=0.12, metallic=0.1, alpha=0.42)
 
     # Hauptkörper (Y = vorne in Blender -> -Z in Three.js)
@@ -146,10 +146,10 @@ def build_vacuum_cannon():
         add_box(f"SideVent_{sx}", (0.03, 0.30, 0.08), (sx, -0.02, 0.02), m_dark, bevel=0.01)
     # Griff unten
     add_box("Grip", (0.10, 0.12, 0.22), (0, -0.14, -0.19), m_dark, bevel=0.025, rot=(math.radians(18), 0, 0))
-    # Drucktank oben
+    # Drucktank oben (kompaktere Chrom-Kappen)
     add_cyl("TankGlass", 0.095, 0.34, (0, -0.05, 0.24), m_glass, verts=20, rot=(math.radians(90), 0, 0), bevel=0.0)
-    add_cyl("TankCapF", 0.102, 0.045, (0, 0.13, 0.24), m_chrome, verts=20, rot=(math.radians(90), 0, 0), bevel=0.01)
-    add_cyl("TankCapB", 0.102, 0.045, (0, -0.23, 0.24), m_chrome, verts=20, rot=(math.radians(90), 0, 0), bevel=0.01)
+    add_cyl("TankCapF", 0.098, 0.028, (0, 0.126, 0.24), m_chrome, verts=20, rot=(math.radians(90), 0, 0), bevel=0.006)
+    add_cyl("TankCapB", 0.098, 0.028, (0, -0.226, 0.24), m_chrome, verts=20, rot=(math.radians(90), 0, 0), bevel=0.006)
     # Lauf + trichterförmige Düse nach vorn (+Y in Blender)
     add_cyl("Barrel", 0.11, 0.36, (0, 0.42, 0.03), m_dark, verts=22, rot=(math.radians(90), 0, 0), bevel=0.012)
     add_cone("Nozzle", 0.12, 0.175, 0.20, (0, 0.66, 0.03), m_dark, verts=24, rot=(math.radians(-90), 0, 0), bevel=0.012)
@@ -282,10 +282,141 @@ def build_press():
     export_asset("press")
 
 
+def build_crane_claw():
+    """Überkopf-Kran mit Laufkatze 'CraneTrolley', Seil 'CraneCable' und 3-Klauen-Greifer 'CraneClaw'."""
+    clear_scene()
+    m_yellow = make_mat("CraneYellow", (0.96, 0.75, 0.08, 1.0), roughness=0.34, metallic=0.22)
+    m_blue = make_mat("CraneBlue", (0.14, 0.42, 0.76, 1.0), roughness=0.38, metallic=0.32)
+    m_dark = make_mat("CraneDark", (0.14, 0.16, 0.19, 1.0), roughness=0.48, metallic=0.65)
+    m_orange = make_mat("CraneOrange", (0.95, 0.44, 0.08, 1.0), roughness=0.36, metallic=0.22)
+    m_steel = make_mat("CraneSteel", (0.70, 0.74, 0.80, 1.0), roughness=0.28, metallic=0.85)
+    m_light = make_mat("CraneLightGlow", (1.0, 0.88, 0.22, 1.0), roughness=0.15, metallic=0.05,
+                       emission=(1.0, 0.82, 0.15, 1.0), emission_strength=2.8)
+
+    def parent_keep(child, parent):
+        child.parent = parent
+        child.matrix_parent_inverse = parent.matrix_world.inverted()
+
+    # 1. Industrieller gelb-schwarzer Laufkatzen-Schlitten oben bei z = 0
+    trolley = add_box("CraneTrolley", (2.20, 1.60, 0.55), (0, 0, 0.0), m_yellow, bevel=0.05, bevel_segs=1)
+
+    # Blaue Seitenwangen links/rechts
+    for tag, sx in (("L", -1.14), ("R", 1.14)):
+        cheek = add_box(f"TrolleyCheek_{tag}", (0.16, 1.72, 0.62), (sx, 0, 0.02), m_blue, bevel=0.035, bevel_segs=1)
+        parent_keep(cheek, trolley)
+
+    # Schwarze Laufrollen oben an den Wangen
+    for sx in (-1.12, 1.12):
+        for sy in (-0.58, 0.58):
+            wheel = add_cyl(
+                f"TrolleyWheel_{'L' if sx < 0 else 'R'}_{'F' if sy < 0 else 'B'}",
+                0.19, 0.16, (sx, sy, 0.26), m_dark, verts=10, rot=(0, math.radians(90), 0), bevel=0.0
+            )
+            parent_keep(wheel, trolley)
+
+    # Schwarze Warn-Akzentstreifen vorn und hinten
+    for side, sy in (("F", -0.81), ("B", 0.81)):
+        for idx, sx in enumerate((-0.56, 0.0, 0.56)):
+            stripe = add_box(
+                f"TrolleyHazard_{side}_{idx}",
+                (0.28, 0.04, 0.36), (sx, sy, 0.0), m_dark, bevel=0.0, rot=(0, math.radians(22), 0)
+            )
+            for p in stripe.data.polygons:
+                p.use_smooth = False
+            parent_keep(stripe, trolley)
+
+    # Unterrahmen + Seilwinde + Seilführung
+    under_frame = add_box("TrolleyUnderFrame", (1.65, 1.24, 0.16), (0, 0, -0.28), m_dark, bevel=0.025, bevel_segs=1)
+    parent_keep(under_frame, trolley)
+    winch_drum = add_cyl("TrolleyWinchDrum", 0.22, 0.82, (0, 0, -0.34), m_dark, verts=12, rot=(0, math.radians(90), 0), bevel=0.0)
+    parent_keep(winch_drum, trolley)
+    winch_collar = add_cyl("TrolleyWinchCollar", 0.16, 0.18, (0, 0, -0.44), m_yellow, verts=10, bevel=0.0)
+    parent_keep(winch_collar, trolley)
+
+    # Antriebsmotor & gelbe Warnleuchte oben
+    motor = add_cyl("TrolleyMotor", 0.21, 0.56, (0.48, 0, 0.42), m_dark, verts=10, rot=(0, math.radians(90), 0), bevel=0.0)
+    parent_keep(motor, trolley)
+    beacon_base = add_cyl("TrolleyBeaconBase", 0.11, 0.10, (-0.62, 0, 0.32), m_dark, verts=8, bevel=0.0)
+    parent_keep(beacon_base, trolley)
+    beacon = add_sphere("TrolleyBeacon", 0.09, (-0.62, 0, 0.44), m_light, segs=10, rings=6)
+    parent_keep(beacon, trolley)
+
+    # 2. Ausfahrbare Winde/Kabel-Stange (Ursprung oben bei z = -0.42 für sauberes vertikales Skalieren)
+    cable_top_z = -0.42
+    cable_len = 1.75
+    cable = add_cyl("CraneCable", 0.068, cable_len, (0, 0, cable_top_z), m_steel, verts=10, bevel=0.0)
+    for v in cable.data.vertices:
+        v.co.z -= cable_len * 0.5
+    cable.data.update()
+
+    # 3. Markanter 3-Klauen-Industrie-Greifarm
+    claw_z = -2.35
+    claw = add_cyl("CraneClaw", 0.42, 0.46, (0, 0, claw_z), m_dark, verts=12, bevel=0.025, bevel_segs=1)
+
+    claw_cap = add_cyl("ClawCapTop", 0.36, 0.16, (0, 0, claw_z + 0.25), m_orange, verts=12, bevel=0.015, bevel_segs=1)
+    parent_keep(claw_cap, claw)
+    shackle = add_cyl("ClawShackle", 0.13, 0.20, (0, 0, claw_z + 0.40), m_steel, verts=8, bevel=0.0)
+    parent_keep(shackle, claw)
+
+    # Leuchtender gelber Arbeitsscheinwerfer in der Mitte nach unten
+    lamp_rim = add_torus("ClawLampRim", 0.22, 0.042, (0, 0, claw_z - 0.24), m_dark, major_seg=14, minor_seg=5)
+    parent_keep(lamp_rim, claw)
+    work_light = add_cyl("ClawWorkLight", 0.20, 0.08, (0, 0, claw_z - 0.23), m_light, verts=12, bevel=0.0)
+    parent_keep(work_light, claw)
+
+    # 3 angewinkelte Greifklauen (0°, 120°, 240°)
+    for i in range(3):
+        ang = i * (2.0 * math.pi / 3.0)
+        ca, sa = math.cos(ang), math.sin(ang)
+
+        def polar(r, dz):
+            return (r * ca, r * sa, claw_z + dz)
+
+        # Gelenk am Greiferkörper
+        pivot = add_cyl(
+            f"ClawPivot_{i}", 0.11, 0.24, polar(0.38, -0.05), m_dark,
+            verts=8, rot=(math.radians(90), 0, ang), bevel=0.0
+        )
+        parent_keep(pivot, claw)
+
+        # Oberer angewinkelter Arm (orange, nach außen + unten)
+        upper = add_box(
+            f"ClawArm_{i}", (0.68, 0.18, 0.16), polar(0.62, -0.24), m_orange,
+            bevel=0.02, rot=(0, math.radians(37), ang), bevel_segs=1
+        )
+        parent_keep(upper, claw)
+
+        # Knie-Gelenk / Bolzen (stahl)
+        elbow = add_cyl(
+            f"ClawElbow_{i}", 0.10, 0.23, polar(0.86, -0.43), m_steel,
+            verts=8, rot=(math.radians(90), 0, ang), bevel=0.0
+        )
+        parent_keep(elbow, claw)
+
+        # Untere Greifklaue (dunkelgrau, nach innen + unten)
+        lower = add_box(
+            f"ClawFinger_{i}", (0.14, 0.16, 0.62), polar(0.75, -0.71), m_dark,
+            bevel=0.018, rot=(0, math.radians(22), ang), bevel_segs=1
+        )
+        parent_keep(lower, claw)
+
+        # Orange Greifspitze ganz unten nach innen gerichtet
+        tip = add_cone(
+            f"ClawTip_{i}", 0.078, 0.018, 0.28, polar(0.57, -1.07), m_orange,
+            verts=6, rot=(0, math.radians(-146), ang), bevel=0.0
+        )
+        for p in tip.data.polygons:
+            p.use_smooth = False
+        parent_keep(tip, claw)
+
+    export_asset("crane_claw")
+
+
 if __name__ == "__main__":
     build_vacuum_cannon()
     build_shredder()
     build_collector_bot()
     build_furnace()
     build_press()
-    print("[DONE] Alle 5 Hero-Assets erfolgreich generiert.")
+    build_crane_claw()
+    print("[DONE] Alle 6 Hero-Assets erfolgreich generiert.")

@@ -7,6 +7,7 @@ import { showTree, hideTree } from './tree.js';
 import {
   setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
+  buildCraneRails, applyTierTheme,
 } from './visuals.js';
 
 const gltfLoader = new GLTFLoader();
@@ -40,9 +41,15 @@ function loadHeroModel(url, onLoaded) {
 
 const params = new URLSearchParams(location.search);
 const isDemo = params.get('demo') === '1';
+const tierParam = Number(params.get('tier'));
+const forcedTier = Number.isFinite(tierParam) && tierParam >= 1 ? Math.floor(tierParam) : null;
 const safeSave = () => { if (!isDemo) save(); };
 
 load();   // Speicherstand holen
+
+function activeTier() {
+  return forcedTier ?? Math.max(1, Number(progress.tier) || 1);
+}
 
 // ---------- Hilfsfunktionen ----------
 const $ = (id) => document.getElementById(id);
@@ -118,6 +125,8 @@ const ROOM = { x: 12, z: 15, h: 10 };
 const GATE = { w: 6, h: 4.5 };
 const EL = { w: 3.2, h: 3.4 };   // Aufzug in der Westwand
 
+const upperWallMats = [];
+const lowerWallMats = [];
 (function buildRoom() {
   // Boden: Beton mit Flecken
   const tex = concreteTexture();
@@ -128,30 +137,36 @@ const EL = { w: 3.2, h: 3.4 };   // Aufzug in der Westwand
   scene.add(floor);
 
   const ORANGE = 0xf27d1a, GREEN = 0x219653;
+  const wallBox = (w, h, d, color, x, y, z, opts = {}) => {
+    const m = box(w, h, d, color, x, y, z, opts);
+    if (color === ORANGE) upperWallMats.push(m.material);
+    else if (color === GREEN) lowerWallMats.push(m.material);
+    return m;
+  };
   // Seitenwände: unten grün, oben orange
   for (const sx of [1]) {
-    box(0.6, 2, ROOM.z * 2, GREEN, sx * (ROOM.x + 0.3), 1, 0);
-    box(0.6, ROOM.h - 2, ROOM.z * 2, ORANGE, sx * (ROOM.x + 0.3), 2 + (ROOM.h - 2) / 2, 0);
+    wallBox(0.6, 2, ROOM.z * 2, GREEN, sx * (ROOM.x + 0.3), 1, 0);
+    wallBox(0.6, ROOM.h - 2, ROOM.z * 2, ORANGE, sx * (ROOM.x + 0.3), 2 + (ROOM.h - 2) / 2, 0);
   }
   // Westwand mit Aufzug-Öffnung
   const segLen = ROOM.z - EL.w / 2;
   for (const sz of [-1, 1]) {
     const cz = sz * (EL.w / 2 + segLen / 2);
-    box(0.6, 2, segLen, GREEN, -(ROOM.x + 0.3), 1, cz);
-    box(0.6, ROOM.h - 2, segLen, ORANGE, -(ROOM.x + 0.3), 2 + (ROOM.h - 2) / 2, cz);
+    wallBox(0.6, 2, segLen, GREEN, -(ROOM.x + 0.3), 1, cz);
+    wallBox(0.6, ROOM.h - 2, segLen, ORANGE, -(ROOM.x + 0.3), 2 + (ROOM.h - 2) / 2, cz);
   }
-  box(0.6, ROOM.h - EL.h, EL.w, ORANGE, -(ROOM.x + 0.3), EL.h + (ROOM.h - EL.h) / 2, 0);
+  wallBox(0.6, ROOM.h - EL.h, EL.w, ORANGE, -(ROOM.x + 0.3), EL.h + (ROOM.h - EL.h) / 2, 0);
   // Rückwand (Süd)
-  box(ROOM.x * 2 + 1.2, 2, 0.6, GREEN, 0, 1, ROOM.z + 0.3);
-  box(ROOM.x * 2 + 1.2, ROOM.h - 2, 0.6, ORANGE, 0, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3);
+  wallBox(ROOM.x * 2 + 1.2, 2, 0.6, GREEN, 0, 1, ROOM.z + 0.3);
+  wallBox(ROOM.x * 2 + 1.2, ROOM.h - 2, 0.6, ORANGE, 0, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3);
   // Nordwand mit Toröffnung
   const sideW = (ROOM.x * 2 - GATE.w) / 2;
   for (const sx of [-1, 1]) {
     const cx = sx * (GATE.w / 2 + sideW / 2);
-    box(sideW + 0.6, 2, 0.6, GREEN, cx, 1, -ROOM.z - 0.3);
-    box(sideW + 0.6, ROOM.h - 2, 0.6, ORANGE, cx, 2 + (ROOM.h - 2) / 2, -ROOM.z - 0.3);
+    wallBox(sideW + 0.6, 2, 0.6, GREEN, cx, 1, -ROOM.z - 0.3);
+    wallBox(sideW + 0.6, ROOM.h - 2, 0.6, ORANGE, cx, 2 + (ROOM.h - 2) / 2, -ROOM.z - 0.3);
   }
-  box(GATE.w, ROOM.h - GATE.h, 0.6, ORANGE, 0, GATE.h + (ROOM.h - GATE.h) / 2, -ROOM.z - 0.3);
+  wallBox(GATE.w, ROOM.h - GATE.h, 0.6, ORANGE, 0, GATE.h + (ROOM.h - GATE.h) / 2, -ROOM.z - 0.3);
   // Warnstreifen am Tor
   const hz = hazardTexture();
   hz.repeat.set(1, 4);
@@ -205,6 +220,135 @@ let elevLamp;
 
 // Deko, Lichtschacht, Staub, Partikel
 const propColliders = buildProps(scene, { ROOM, GATE, EL });
+function syncTierTheme() {
+  applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+}
+syncTierTheme();
+
+// Überkopf-Kran-Schienen & Greifarm (g11)
+const craneRails = buildCraneRails(scene, { ROOM });
+const craneTrolleyY = 0.20;
+const craneTrolleyWorldY = craneRails.railY + craneTrolleyY;
+const CRANE_REST_CLAW_Y = -2.35;
+const CRANE_GRAB_CLAW_Y = 1.35 - craneTrolleyWorldY;
+const CRANE_DROP_CLAW_Y = 3.95 - craneTrolleyWorldY;
+const CRANE_CABLE_TOP_Y = -0.42;
+const CRANE_CABLE_BASE_LEN = 1.75;
+
+const craneTrolley = new THREE.Group();
+craneTrolley.name = 'craneTrolleyMount';
+craneTrolley.position.set(0, craneTrolleyY, 0);
+craneRails.bridge.position.z = -6;
+craneRails.bridge.add(craneTrolley);
+
+const craneProcMeshes = [];
+const craneProcBody = new THREE.Mesh(
+  new THREE.BoxGeometry(2.1, 0.5, 1.5),
+  new THREE.MeshStandardMaterial({ color: 0xf5b818, roughness: 0.42, metalness: 0.25 })
+);
+craneProcBody.castShadow = true;
+craneTrolley.add(craneProcBody);
+craneProcMeshes.push(craneProcBody);
+
+const craneProcCableGeo = new THREE.CylinderGeometry(0.068, 0.068, CRANE_CABLE_BASE_LEN, 8);
+craneProcCableGeo.translate(0, -CRANE_CABLE_BASE_LEN * 0.5, 0);
+const craneProcCable = new THREE.Mesh(
+  craneProcCableGeo,
+  new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.35, metalness: 0.75 })
+);
+craneProcCable.position.set(0, CRANE_CABLE_TOP_Y, 0);
+craneTrolley.add(craneProcCable);
+craneProcMeshes.push(craneProcCable);
+
+const craneProcClaw = new THREE.Group();
+craneProcClaw.position.set(0, CRANE_REST_CLAW_Y, 0);
+const craneProcHub = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.42, 0.42, 0.42, 10),
+  new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.5, metalness: 0.6 })
+);
+craneProcHub.castShadow = true;
+craneProcClaw.add(craneProcHub);
+const craneProcFingerMat = new THREE.MeshStandardMaterial({ color: 0xf27d1a, roughness: 0.4, metalness: 0.25 });
+for (let i = 0; i < 3; i++) {
+  const ang = i * (Math.PI * 2 / 3);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.16), craneProcFingerMat);
+  arm.position.set(Math.cos(ang) * 0.5, -0.45, Math.sin(ang) * 0.5);
+  arm.rotation.y = -ang;
+  arm.rotation.z = -0.35;
+  craneProcClaw.add(arm);
+}
+craneTrolley.add(craneProcClaw);
+craneProcMeshes.push(craneProcClaw);
+
+const crane = {
+  x: 0,
+  z: -6,
+  clawY: CRANE_REST_CLAW_Y,
+  mode: 'idle',        // idle | lowering | grabbing | lifting | carrying | dropping
+  timer: 0,
+  targetX: 0,
+  targetZ: -6,
+  targetObj: null,
+  dropTarget: null,    // { kind: 'shredder', index } | { kind: 'press' }
+  carrying: [],
+  carriedMesh: null,
+  grabbed: false,
+  dropped: false,
+  trolley: craneTrolley,
+  cable: craneProcCable,
+  claw: craneProcClaw,
+  procMeshes: craneProcMeshes,
+  heroModel: null,
+};
+
+function updateCraneCable() {
+  if (crane.claw) crane.claw.position.y = crane.clawY;
+  if (crane.cable) {
+    const targetLen = Math.max(0.25, CRANE_CABLE_TOP_Y - (crane.clawY + 0.25));
+    crane.cable.scale.y = targetLen / CRANE_CABLE_BASE_LEN;
+  }
+}
+updateCraneCable();
+
+function resetCrane() {
+  if (crane.carriedMesh && crane.claw) crane.claw.remove(crane.carriedMesh);
+  crane.carriedMesh = null;
+  crane.carrying.length = 0;
+  crane.targetObj = null;
+  crane.dropTarget = null;
+  crane.mode = 'idle';
+  crane.timer = 0;
+  crane.grabbed = false;
+  crane.dropped = false;
+  crane.x = 0;
+  crane.z = -6;
+  crane.targetX = 0;
+  crane.targetZ = -6;
+  crane.clawY = CRANE_REST_CLAW_Y;
+  crane.trolley.position.x = crane.x;
+  craneRails.bridge.position.z = crane.z;
+  updateCraneCable();
+}
+
+loadHeroModel('./assets/models/crane_claw.glb', (gltf) => {
+  heroTemplates.crane_claw = gltf.scene;
+  for (const m of crane.procMeshes) m.visible = false;
+  crane.trolley.add(gltf.scene);
+  crane.heroModel = gltf.scene;
+  const cableNode = gltf.scene.getObjectByName('CraneCable');
+  const clawNode = gltf.scene.getObjectByName('CraneClaw');
+  if (cableNode) crane.cable = cableNode;
+  if (clawNode) {
+    if (crane.carriedMesh) {
+      if (crane.carriedMesh.parent) crane.carriedMesh.parent.remove(crane.carriedMesh);
+      clawNode.add(crane.carriedMesh);
+      crane.carriedMesh.position.set(0, -0.70, 0);
+    }
+    crane.claw = clawNode;
+  }
+  updateCraneCable();
+});
+
 const shaft = createLightShaft(scene, { ROOM, GATE });
 const updateDust = createDust(scene, { ROOM });
 const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
@@ -735,10 +879,13 @@ function makeProduct(kind, opts = {}) {
 const floorScrap = [];   // liegt am Boden und kann aufgehoben werden
 function spawnDelivery() {
   const evId = state.event?.id;
-  const btcChance = stat('bitcoinChance') + (evId === 'krypto' ? 0.08 : 0);
-  const shChance = stat('shinyChance') + (evId === 'gold' ? 0.20 : 0);
-  const count = Math.round(stat('pieces') * (evId === 'sturm' ? 1.5 : 1));
-  if (evId === 'sturm') pushMoneyFeed('🌪️ EVENT BONUS! +50% SCHROTT', 'event');
+  const evBoost = Math.max(1, stat('eventBoost') || 1);
+  const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? 0.08 * evBoost : 0);
+  const shChance = (stat('shinyChance') || 0) + (evId === 'gold' ? 0.20 * evBoost : 0);
+  const sturmBonus = 0.5 * evBoost;
+  const basePieces = stat('pieces') || CONFIG.day.piecesPerDelivery;
+  const count = Math.round(basePieces * (evId === 'sturm' ? (1 + sturmBonus) : 1));
+  if (evId === 'sturm') pushMoneyFeed(`🌪️ EVENT BONUS! +${Math.round(sturmBonus * 100)}% SCHROTT`, 'event');
   for (let i = 0; i < count; i++) {
     const isBtc = btcChance > 0 && Math.random() < btcChance;
     const isShiny = !isBtc && shChance > 0 && Math.random() < shChance;
@@ -924,7 +1071,9 @@ function itemWeight(item) {
   return CONFIG.scrap[itemType(item)]?.weight || 1;
 }
 function itemBaseValue(item) {
-  if (item && typeof item === 'object' && item.bitcoin) return 300;
+  if (item && typeof item === 'object' && item.bitcoin) {
+    return Math.round(300 * Math.max(1, stat('bitcoinMult') || 1));
+  }
   const base = CONFIG.scrap[itemType(item)]?.value || 10;
   return (item && typeof item === 'object' && item.shiny) ? base * 2 : base;
 }
@@ -968,7 +1117,10 @@ const shredderSlots = [
 function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(item), 0); }
 function addShake(amount) { state.shake = Math.min(0.18, (state.shake || 0) + amount); }
 function effectiveSecondsPerPiece() {
-  return stat('secondsPerPiece') * (state.event?.id === 'fieber' ? 0.70 : 1);
+  const baseSec = stat('secondsPerPiece') || CONFIG.machine.secondsPerPiece;
+  const evBoost = Math.max(1, stat('eventBoost') || 1);
+  const fieberMult = 1 / (1 + (3 / 7) * evBoost); // bei evBoost=1 -> 0.70 wie bisher
+  return baseSec * (state.event?.id === 'fieber' ? fieberMult : 1);
 }
 
 function updateEventHud() {
@@ -978,11 +1130,12 @@ function updateEventHud() {
     badge.hidden = true;
     return;
   }
+  const evBoost = Math.max(1, stat('eventBoost') || 1);
   badge.hidden = false;
   badge.style.borderColor = state.event.color || '#ffd24a';
   $('ev-name').textContent = `${state.event.icon} ${state.event.name}`;
   $('ev-name').style.color = state.event.color || '#ffd24a';
-  $('ev-desc').textContent = state.event.desc;
+  $('ev-desc').textContent = state.event.desc + (evBoost > 1.001 ? ` (×${evBoost.toFixed(2)})` : '');
 }
 
 function startDay(forcedEventId = null) {
@@ -1217,10 +1370,11 @@ function syncBots() {
 }
 
 function syncFactoryUpgrades() {
-  hallConveyorGroup.visible = stat('conveyorSpeed') > 0;
-  shredders[1].root.visible = stat('shredderCount') >= 2;
+  hallConveyorGroup.visible = (stat('conveyorSpeed') || 0) > 0;
+  shredders[1].root.visible = (stat('shredderCount') || 1) >= 2;
   furnace.root.visible = levelOf('r8') >= 1;
   press.root.visible = levelOf('r4') > 0 || levelOf('r11') > 0;
+  craneRails.root.visible = (stat('craneLevel') || 0) > 0;
   syncBots();
   updateBucketModel();
   updateToolLayout();
@@ -1555,10 +1709,14 @@ function tick(dt) {
         }
       }
     } else {
+      const vacCone = Math.max(0.5, stat('vacuumCone') || 1);
+      const vacHalfAngle = Math.min(1.45, Math.acos(0.72) * vacCone);
+      const vacMinDot = Math.cos(vacHalfAngle);
       if (Math.random() < 0.75) {
-        const sx = tmpNozzle.x + tmpCamDir.x * 2.2 + rand(-0.4, 0.4);
-        const sy = tmpNozzle.y + tmpCamDir.y * 2.2 + rand(-0.3, 0.3);
-        const sz = tmpNozzle.z + tmpCamDir.z * 2.2 + rand(-0.4, 0.4);
+        const sp = 0.4 * Math.min(2.2, vacCone);
+        const sx = tmpNozzle.x + tmpCamDir.x * 2.2 + rand(-sp, sp);
+        const sy = tmpNozzle.y + tmpCamDir.y * 2.2 + rand(-0.3 * Math.min(2.0, vacCone), 0.3 * Math.min(2.0, vacCone));
+        const sz = tmpNozzle.z + tmpCamDir.z * 2.2 + rand(-sp, sp);
         vacParticles.emit(sx, sy, sz, (tmpNozzle.x - sx) * 4, (tmpNozzle.y - sy) * 4, (tmpNozzle.z - sz) * 4, 0.25, 0x28d7ff);
       }
       const pull = (10 + vacPow * 4.5) * dt;
@@ -1568,7 +1726,7 @@ function tick(dt) {
         const camDist = tmpToObj.length();
         if (camDist > vacRange) continue;
         const dot = camDist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(camDist)) : 1;
-        if (dot > 0.72 || camDist < 1.8) {
+        if (dot > vacMinDot || camDist < 1.8) {
           if (bucketSlots() + scrapObjWeight(g) > stat('slots')) continue;
           const dirX = tmpNozzle.x - g.position.x;
           const dirY = tmpNozzle.y - g.position.y;
@@ -1653,8 +1811,8 @@ function tick(dt) {
   }
 
   // 6. Sammel-Bots
-  const activeBots = Math.max(0, Math.round(stat('botCount')));
-  const botSpeed = 3.6;
+  const activeBots = Math.max(0, Math.round(stat('botCount') || 0));
+  const botSpeed = 3.6 * Math.max(0.25, stat('botSpeed') || 1);
   for (let i = 0; i < activeBots && i < bots.length; i++) {
     const bot = bots[i];
     if (!bot.mesh.visible) continue;
@@ -1734,6 +1892,178 @@ function tick(dt) {
     bot.mesh.position.set(bot.x, 0, bot.z);
   }
 
+  // 6b. Überkopf-Kran mit Greifarm (g11 / g12 / g13 / g17)
+  const craneLevel = Math.max(0, stat('craneLevel') || 0);
+  if (craneRails.root.visible && craneLevel > 0 && canMove) {
+    const craneSpeedStat = Math.max(0.25, stat('craneSpeed') || 1);
+    const craneCap = Math.max(1, Math.round(stat('craneCap') || 3));
+    const levelBoost = 1 + Math.max(0, craneLevel - 1) * 0.35;
+    const horizSpeed = 5.4 * craneSpeedStat * levelBoost;
+    const hoistSpeed = 6.2 * craneSpeedStat * levelBoost;
+    const bData = craneRails.bridge.userData || {};
+    const maxX = Math.max(1, (Number.isFinite(bData.railX) ? bData.railX : ROOM.x - 1.2) - 1.2);
+    const minZ = Number.isFinite(bData.minZ) ? bData.minZ : -(ROOM.z - 2.6);
+    const maxZ = Number.isFinite(bData.maxZ) ? bData.maxZ : (ROOM.z - 2.6);
+    const clampX = (v) => Math.max(-maxX, Math.min(maxX, Number.isFinite(v) ? v : 0));
+    const clampZ = (v) => Math.max(minZ, Math.min(maxZ, Number.isFinite(v) ? v : -6));
+
+    const moveCraneToward = (tx, tz, spd) => {
+      const dx = clampX(tx) - crane.x;
+      const dz = clampZ(tz) - crane.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.001) return 0;
+      const step = Math.min(dist, spd * dt);
+      crane.x += (dx / dist) * step;
+      crane.z += (dz / dist) * step;
+      return dist - step;
+    };
+
+    const pickCraneDrop = () => {
+      const candidates = [{
+        kind: 'shredder',
+        index: 0,
+        x: shredders[0].x,
+        z: shredders[0].z,
+        load: state.queue.length + (state.current ? 1 : 0),
+      }];
+      if (shredders[1].root.visible) {
+        candidates.push({
+          kind: 'shredder',
+          index: 1,
+          x: shredders[1].x,
+          z: shredders[1].z,
+          load: state.queue2.length + (state.current2 ? 1 : 0),
+        });
+      }
+      if (press.root.visible) {
+        candidates.push({
+          kind: 'press',
+          index: 0,
+          x: press.x,
+          z: press.z,
+          load: state.pressQueue.length + (state.pressCurrent ? 1 : 0) + 0.5,
+        });
+      }
+      candidates.sort((a, b) => a.load - b.load);
+      return candidates[0];
+    };
+
+    if (crane.mode === 'idle') {
+      crane.clawY += (CRANE_REST_CLAW_Y - crane.clawY) * Math.min(1, dt * 6);
+      if (!crane.targetObj || !floorScrap.includes(crane.targetObj) || crane.targetObj.userData.falling || crane.targetObj.userData.carriedByBot) {
+        crane.targetObj = null;
+        let best = null, bestScore = Infinity;
+        for (const g of floorScrap) {
+          if (g.userData.falling || g.userData.carriedByBot) continue;
+          const d = Math.hypot(g.position.x - crane.x, g.position.z - crane.z);
+          const score = d + (g.position.z < -4 ? -6 : 0);
+          if (score < bestScore) { bestScore = score; best = g; }
+        }
+        crane.targetObj = best;
+      }
+      if (crane.targetObj) {
+        crane.targetX = clampX(crane.targetObj.position.x);
+        crane.targetZ = clampZ(crane.targetObj.position.z);
+        const rem = moveCraneToward(crane.targetX, crane.targetZ, horizSpeed);
+        if (rem < 0.25) {
+          crane.mode = 'lowering';
+        }
+      } else {
+        moveCraneToward(0, -6, horizSpeed * 0.65);
+      }
+    } else if (crane.mode === 'lowering') {
+      crane.clawY = Math.max(CRANE_GRAB_CLAW_Y, crane.clawY - hoistSpeed * dt);
+      if (crane.clawY <= CRANE_GRAB_CLAW_Y + 0.02) {
+        crane.clawY = CRANE_GRAB_CLAW_Y;
+        crane.mode = 'grabbing';
+        crane.grabbed = false;
+        crane.timer = 0.28 / (craneSpeedStat * levelBoost);
+      }
+    } else if (crane.mode === 'grabbing') {
+      if (!crane.grabbed) {
+        crane.grabbed = true;
+        const nearby = floorScrap
+          .filter((g) => !g.userData.falling && !g.userData.carriedByBot)
+          .map((g) => ({ g, d: Math.hypot(g.position.x - crane.x, g.position.z - crane.z) }))
+          .filter((e) => e.d <= 2.9 || e.g === crane.targetObj)
+          .sort((a, b) => (a.g === crane.targetObj ? -1 : b.g === crane.targetObj ? 1 : a.d - b.d));
+
+        const picked = nearby.slice(0, craneCap);
+        for (let pi = 0; pi < picked.length; pi++) {
+          const g = picked[pi].g;
+          crane.carrying.push(makeBucketItem(g));
+          const idx = floorScrap.indexOf(g);
+          if (idx !== -1) floorScrap.splice(idx, 1);
+          scene.remove(g);
+          g.userData.carriedByBot = true;
+          if (!crane.carriedMesh && crane.claw) {
+            g.position.set(0, -0.70, 0);
+            g.rotation.set(0, 0, 0);
+            g.scale.setScalar(1.25);
+            crane.claw.add(g);
+            crane.carriedMesh = g;
+          }
+        }
+        crane.targetObj = null;
+        if (picked.length > 0) {
+          sparks.burst(crane.x, 0.75, crane.z, 7, 2.0, 0.45, 0xffd24a);
+          blip(280, 0.08, 0.07);
+        }
+      }
+      crane.timer -= dt;
+      if (crane.timer <= 0) {
+        crane.mode = 'lifting';
+      }
+    } else if (crane.mode === 'lifting') {
+      crane.clawY = Math.min(CRANE_REST_CLAW_Y, crane.clawY + hoistSpeed * dt);
+      if (crane.clawY >= CRANE_REST_CLAW_Y - 0.02) {
+        crane.clawY = CRANE_REST_CLAW_Y;
+        if (crane.carrying.length > 0) {
+          crane.dropTarget = pickCraneDrop();
+          crane.targetX = clampX(crane.dropTarget.x);
+          crane.targetZ = clampZ(crane.dropTarget.z);
+          crane.mode = 'carrying';
+        } else {
+          crane.dropTarget = null;
+          crane.mode = 'idle';
+        }
+      }
+    } else if (crane.mode === 'carrying') {
+      const rem = moveCraneToward(crane.targetX, crane.targetZ, horizSpeed);
+      if (rem < 0.25) {
+        crane.mode = 'dropping';
+        crane.dropped = false;
+        crane.timer = 0.28 / (craneSpeedStat * levelBoost);
+      }
+    } else if (crane.mode === 'dropping') {
+      crane.clawY += (CRANE_DROP_CLAW_Y - crane.clawY) * Math.min(1, dt * 7);
+      if (!crane.dropped && crane.timer <= 0.14) {
+        crane.dropped = true;
+        const dtTarget = crane.dropTarget || { kind: 'shredder', index: 0, x: shredders[0].x, z: shredders[0].z };
+        for (const item of crane.carrying) {
+          if (dtTarget.kind === 'press' && press.root.visible) enqueuePress(item);
+          else enqueueScrap(item, dtTarget.index || 0);
+        }
+        if (crane.carriedMesh && crane.claw) crane.claw.remove(crane.carriedMesh);
+        crane.carriedMesh = null;
+        crane.carrying.length = 0;
+        sparks.burst(dtTarget.x, dtTarget.kind === 'press' ? 1.8 : 2.1, dtTarget.z, 10, 2.6, 0.52, dtTarget.kind === 'press' ? 0x66b8ff : 0x5fd16a);
+        playShredSound();
+        blip(340, 0.08, 0.07);
+      }
+      crane.timer -= dt;
+      if (crane.timer <= 0) {
+        crane.dropTarget = null;
+        crane.mode = 'lifting';
+      }
+    }
+
+    if (crane.carriedMesh) crane.carriedMesh.rotation.y += dt * 1.4;
+    crane.trolley.position.x = crane.x;
+    craneRails.bridge.position.z = crane.z;
+    updateCraneCable();
+  }
+
   // Kombo-Timer
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
@@ -1776,7 +2106,8 @@ function tick(dt) {
         }
       }
     }
-    const pressDur = Math.max(0.95, effectiveSecondsPerPiece() * 1.15);
+    const pressPower = Math.max(0.25, stat('pressPower') || 1);
+    const pressDur = Math.max(0.45, (effectiveSecondsPerPiece() * 1.15) / pressPower);
     const prevPhase = state.pressPhase;
     state.pressPhase = (state.pressPhase + dt / pressDur) % 1;
     if (state.pressPhase < prevPhase) state.pressImpacted = false;
@@ -1811,9 +2142,11 @@ function tick(dt) {
       if (state.pressCurrent) {
         const item = state.pressCurrent;
         state.pressCurrent = null;
-        let payout = Math.round(itemBaseValue(item) * stat('valueMult') * 1.25);
-        if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
-          payout = Math.round(payout * (1 + state.combo * stat('comboBonus')));
+        const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
+        let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * pressMult);
+        const comboBonus = stat('comboBonus') || 0;
+        if (comboBonus > 0 && state.combo > 0 && state.comboTimer > 0) {
+          payout = Math.round(payout * (1 + state.combo * comboBonus));
           state.comboTimer = 5.0;
         }
         state.money += payout;
@@ -1894,6 +2227,10 @@ function tick(dt) {
       // Schmelzofen veredelt vorbeilaufende Produkte auf Ausgabeband 1
       if (si === 0 && furnace.root.visible && !g.userData.smelted && g.position.z >= 1.6 && g.position.z <= 2.8) {
         g.userData.smelted = true;
+        const furnaceMult = 1 + Math.max(0, stat('furnaceBonus') || 0);
+        if (furnaceMult > 1) {
+          g.userData.value = Math.round((g.userData.value || 0) * furnaceMult);
+        }
         const smMat = smeltedMats[g.userData.kind || 'stahl'];
         if (smMat) g.traverse((ch) => { if (ch.isMesh) ch.material = smMat; });
         g.scale.multiplyScalar(1.08);
@@ -1902,14 +2239,16 @@ function tick(dt) {
       }
       if (g.position.z >= sh.beltZ1 - 0.2) {
         let payout = g.userData.value || 0;
-        if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
-          payout = Math.round(payout * (1 + state.combo * stat('comboBonus')));
+        const comboBonus = stat('comboBonus') || 0;
+        if (comboBonus > 0 && state.combo > 0 && state.comboTimer > 0) {
+          payout = Math.round(payout * (1 + state.combo * comboBonus));
           state.comboTimer = 5.0;
         }
         const evId = state.event?.id;
+        const evBoost = Math.max(1, stat('eventBoost') || 1);
         let hasEventBonus = false;
         if (evId === 'fieber') {
-          payout = Math.round(payout * 1.15);
+          payout = Math.round(payout * (1 + 0.15 * evBoost));
           hasEventBonus = true;
         } else if ((evId === 'gold' && g.userData.shiny) || (evId === 'krypto' && g.userData.bitcoin)) {
           hasEventBonus = true;
@@ -1973,6 +2312,7 @@ function tick(dt) {
   $('bcount').textContent = slots + '/' + stat('slots');
   $('barfill').style.width = (slots / Math.max(1, stat('slots'))) * 100 + '%';
   const hasVac = stat('vacuumPower') > 0;
+  const pressPct = Math.round((0.25 + Math.max(0, stat('pressBonus') || 0)) * 100);
   const tg = lookTarget(hasVac ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
   $('hint').textContent = !tg
     ? (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : '')
@@ -1980,7 +2320,7 @@ function tick(dt) {
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
       : tg.kind === 'press'
         ? (state.bucket.length
-          ? (hasVac ? 'Linksklick halten: in Presse schießen (+25%)' : 'Klick: Eimer in Hydraulik-Presse kippen')
+          ? (hasVac ? `Linksklick halten: in Presse schießen (+${pressPct}%)` : 'Klick: Eimer in Hydraulik-Presse kippen')
           : 'Hydraulik-Presse – erst Schrott sammeln')
         : state.bucket.length
           ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
@@ -1991,14 +2331,17 @@ function tick(dt) {
 let autoNext = 0;
 function settlePending() {
   // Alles, was noch in den Schreddern, der Presse oder auf den Bändern ist, wird sofort ausgezahlt (nichts geht verloren).
-  const v = (item) => Math.round(itemBaseValue(item) * stat('valueMult'));
+  const valMult = stat('valueMult') || 1;
+  const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
+  const v = (item) => Math.round(itemBaseValue(item) * valMult);
   let sum = 0;
   for (const item of state.queue) sum += v(item);
   for (const item of state.queue2) sum += v(item);
   if (state.current) sum += v(state.current);
   if (state.current2) sum += v(state.current2);
-  for (const item of state.pressQueue) sum += Math.round(v(item) * 1.25);
-  if (state.pressCurrent) sum += Math.round(v(state.pressCurrent) * 1.25);
+  for (const item of state.pressQueue) sum += Math.round(v(item) * pressMult);
+  if (state.pressCurrent) sum += Math.round(v(state.pressCurrent) * pressMult);
+  for (const item of crane.carrying) sum += v(item);
   for (const g of state.belt) sum += g.userData.value || 0;
   for (const g of state.belt2) sum += g.userData.value || 0;
   state.money += sum;
@@ -2040,7 +2383,9 @@ function openTree() {
       state.bucket.length = 0;
       state.pressQueue.length = 0;
       state.pressCurrent = null;
+      resetCrane();
       syncFactoryUpgrades();
+      syncTierTheme();
     },
   });
 }
@@ -2064,7 +2409,9 @@ function nextDay() {
     bot.mesh.position.set(bot.x, 0, bot.z);
     bot.ledMat.emissive.setHex(0x22ff66);
   }
+  resetCrane();
   syncFactoryUpgrades();
+  syncTierTheme();
   state.day = progress.day;
   Object.assign(player, { x: 0, z: 10, yaw: 0, pitch: 0 });
   Object.assign(state, { gateTimer: 0, announceLeft: 0, elevOpen: false, elevDoor: 0, phase: 'day', dayStartMoney: state.money });
@@ -2098,7 +2445,9 @@ requestAnimationFrame(frame);
 
 // Für automatische Tests: Schleife anhalten und von Hand steppen.
 window.__game = {
-  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, furnace, press, bots, renderer, addShake, heroTemplates, vacuumModel,
+  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades,
+  shredders, furnace, press, bots, craneRails, crane, upperWallMats, lowerWallMats,
+  syncTierTheme, activeTier, renderer, addShake, heroTemplates, vacuumModel,
   manual(v = true) { manual = v; },
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderer.render(scene, camera); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
@@ -2117,12 +2466,14 @@ if (params.get('tree') === '1') {
       state.money = 0;
       state.day = progress.day;
       state.dayStartMoney = 0;
+      resetCrane();
       syncFactoryUpgrades();
+      syncTierTheme();
     },
   });
 } else if (isDemo) {
   $('overlay').style.display = 'none';
-  for (const id of ['b5', 'b7', 'g5', 'g8', 'r4', 'r7', 'r8', 'y2', 'y3', 'y7']) {
+  for (const id of ['b5', 'b7', 'g5', 'g8', 'g11', 'r4', 'r7', 'r8', 'y2', 'y3', 'y7']) {
     progress.levels[id] = Math.max(progress.levels[id] || 0, 1);
     progress.owned.add(id);
   }

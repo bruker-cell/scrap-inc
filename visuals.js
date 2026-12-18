@@ -346,6 +346,16 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     roughness: 0.2,
     metalness: 0.1,
   });
+  const pipeLedHaloMat = new THREE.SpriteMaterial({
+    map: haloTex,
+    color: 0xa4f2ff,
+    transparent: true,
+    opacity: 0.26,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  scene.userData.pipeLedMat = ledRingMat;
+  scene.userData.pipeLedHaloMat = pipeLedHaloMat;
   const pipeRadius = 0.34;
   const ledTorusGeo = new THREE.TorusGeometry(pipeRadius + 0.03, 0.055, 8, 16);
   const flangeGeo = new THREE.CylinderGeometry(pipeRadius + 0.08, pipeRadius + 0.08, 0.16, 12);
@@ -355,7 +365,12 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     led.rotation.x = Math.PI / 2;
     led.position.y = yLocal;
     parent.add(led);
-    if (withHalo) addGlowHalo(parent, { color: 0xa4f2ff, size: 1.45, opacity: 0.26, pos: [0, yLocal, 0] });
+    if (withHalo) {
+      const sprite = new THREE.Sprite(pipeLedHaloMat);
+      sprite.scale.set(1.45, 1.45, 1);
+      sprite.position.set(0, yLocal, 0);
+      parent.add(sprite);
+    }
   };
   const addFlange = (parent, yLocal) => {
     const f = new THREE.Mesh(flangeGeo, flangeMat);
@@ -528,6 +543,285 @@ export function createLightShaft(scene, { ROOM, GATE }) {
   m.position.set(0, GATE.h * 0.45, -ROOM.z + 5);
   scene.add(m);
   return m;
+}
+
+// ---------- Phase 3: Überkopf-Kran-Schienen & Prestige-Themes ----------
+let cachedCraneHazardCanvas = null;
+function craneHazardTexture(repeatX = 1, repeatY = 1) {
+  if (!cachedCraneHazardCanvas) {
+    const [c, g] = canvas(128, 64);
+    g.fillStyle = '#f5c518'; g.fillRect(0, 0, 128, 64);
+    g.fillStyle = '#1c1c1c';
+    for (let i = -64; i < 192; i += 44) {
+      g.beginPath();
+      g.moveTo(i, 64); g.lineTo(i + 22, 64); g.lineTo(i + 54, 0); g.lineTo(i + 32, 0);
+      g.closePath(); g.fill();
+    }
+    cachedCraneHazardCanvas = c;
+  }
+  const t = tex(cachedCraneHazardCanvas, true);
+  t.repeat.set(repeatX, repeatY);
+  return t;
+}
+
+/**
+ * Baut eine Decken-Laufkran-Konstruktion mit zwei gelb-schwarzen Laufschienen und beweglicher Kranbrücke.
+ * Standardmäßig ausgeblendet (`root.visible = false`), bis `craneLevel > 0`.
+ * @returns {{ root: THREE.Group, bridge: THREE.Group, railY: number }}
+ */
+export function buildCraneRails(scene, { ROOM } = {}) {
+  const rx = Number.isFinite(ROOM?.x) ? ROOM.x : 12;
+  const rz = Number.isFinite(ROOM?.z) ? ROOM.z : 15;
+  const rh = Number.isFinite(ROOM?.h) ? ROOM.h : 10;
+
+  const railY = rh - 1.35;
+  const railX = rx - 1.2;
+  const railLen = Math.max(4, rz * 2 - 2.4);
+  const railHalfLen = railLen / 2;
+  const span = Math.max(2, railX * 2 - 0.12);
+
+  const root = new THREE.Group();
+  root.name = 'craneRailsRoot';
+  root.visible = false;
+
+  // Geteilte Materialien (niedrige Draw-Calls)
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf5b818, roughness: 0.42, metalness: 0.45 });
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.55, metalness: 0.7 });
+  const accentBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d72cc, roughness: 0.35, metalness: 0.5 });
+  const railHazardMat = new THREE.MeshStandardMaterial({
+    map: craneHazardTexture(Math.max(4, Math.round(railLen / 1.4)), 1),
+    roughness: 0.48,
+    metalness: 0.35,
+  });
+  const bridgeHazardMat = new THREE.MeshStandardMaterial({
+    map: craneHazardTexture(Math.max(4, Math.round(span / 1.4)), 1),
+    roughness: 0.45,
+    metalness: 0.35,
+  });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xffe066,
+    emissive: 0xffb700,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  const dummy = new THREE.Object3D();
+  const makeInstanced = (geo, mat, transforms, castShadow = false) => {
+    const im = new THREE.InstancedMesh(geo, mat, transforms.length);
+    im.castShadow = castShadow;
+    im.receiveShadow = true;
+    transforms.forEach(([x, y, z, rxRot = 0, ryRot = 0, rzRot = 0], i) => {
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(rxRot, ryRot, rzRot);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    return im;
+  };
+
+  // Zwei seitliche I-Träger-Laufschienen entlang der Z-Achse (links & rechts)
+  const webGeo = new THREE.BoxGeometry(0.14, 0.24, railLen);
+  const flangeGeo = new THREE.BoxGeometry(0.28, 0.05, railLen);
+  root.add(makeInstanced(webGeo, railHazardMat, [
+    [-railX, railY, 0],
+    [railX, railY, 0],
+  ]));
+  root.add(makeInstanced(flangeGeo, darkSteelMat, [
+    [-railX, railY + 0.145, 0],
+    [railX, railY + 0.145, 0],
+    [-railX, railY - 0.145, 0],
+    [railX, railY - 0.145, 0],
+  ]));
+
+  // Wand-Konsolen, Halteplatten & Decken-Hänger (instanziert)
+  const zStations = [-11, -7.2, -3.5, 0, 4, 7.2, 11.5].filter((z) => Math.abs(z) <= railHalfLen - 0.6);
+  const beamStations = [-11, -3.5, 4, 11.5].filter((z) => Math.abs(z) <= railHalfLen - 0.6);
+  const armLen = Math.max(0.2, rx - railX - 0.08);
+  const armTransforms = [];
+  const plateTransforms = [];
+  for (const sx of [-1, 1]) {
+    for (const z of zStations) {
+      armTransforms.push([sx * (railX + 0.07 + armLen / 2), railY, z]);
+      plateTransforms.push([sx * (rx - 0.04), railY, z]);
+    }
+  }
+  root.add(makeInstanced(new THREE.BoxGeometry(armLen, 0.18, 0.18), darkSteelMat, armTransforms));
+  root.add(makeInstanced(new THREE.BoxGeometry(0.08, 0.48, 0.34), darkSteelMat, plateTransforms));
+
+  const hangerH = Math.max(0.2, rh - 0.4 - (railY + 0.17));
+  const hangerTransforms = [];
+  for (const sx of [-1, 1]) {
+    for (const z of beamStations) {
+      hangerTransforms.push([sx * railX, railY + 0.17 + hangerH / 2, z]);
+    }
+  }
+  if (hangerTransforms.length) {
+    root.add(makeInstanced(new THREE.BoxGeometry(0.14, hangerH, 0.16), darkSteelMat, hangerTransforms));
+  }
+
+  // Endanschläge an beiden Schienenenden
+  const stopZ = Math.max(1, railHalfLen - 0.18);
+  root.add(makeInstanced(new THREE.BoxGeometry(0.30, 0.34, 0.24), yellowMat, [
+    [-railX, railY + 0.32, -stopZ],
+    [-railX, railY + 0.32, stopZ],
+    [railX, railY + 0.32, -stopZ],
+    [railX, railY + 0.32, stopZ],
+  ]));
+
+  // Bewegliche gelbe Kranbrücke (fährt entlang Z)
+  const bridge = new THREE.Group();
+  bridge.name = 'craneBridge';
+  bridge.position.set(0, railY, 0);
+  bridge.userData = {
+    railX,
+    railY,
+    span,
+    minZ: -(railHalfLen - 1.4),
+    maxZ: railHalfLen - 1.4,
+  };
+
+  const girderGeo = new THREE.BoxGeometry(span, 0.30, 0.26);
+  const stripeGeo = new THREE.BoxGeometry(Math.max(1, span - 0.6), 0.10, 0.025);
+  for (const sz of [-1, 1]) {
+    const girder = new THREE.Mesh(girderGeo, yellowMat);
+    girder.position.set(0, 0.28, sz * 0.58);
+    girder.castShadow = true;
+    girder.receiveShadow = true;
+    bridge.add(girder);
+
+    const stripe = new THREE.Mesh(stripeGeo, bridgeHazardMat);
+    stripe.position.set(0, 0.28, sz * 0.725);
+    bridge.add(stripe);
+  }
+
+  // Blaue Laufkatzen-Kopfträger (End-Trucks) & dunkle Stahlräder auf den Schienen
+  const truckGeo = new THREE.BoxGeometry(0.36, 0.24, 1.76);
+  for (const sx of [-1, 1]) {
+    const truck = new THREE.Mesh(truckGeo, accentBlueMat);
+    truck.position.set(sx * railX, 0.29, 0);
+    truck.receiveShadow = true;
+    bridge.add(truck);
+  }
+
+  const wheelGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.16, 12);
+  bridge.add(makeInstanced(wheelGeo, darkSteelMat, [
+    [-railX, 0.28, -0.58, 0, 0, Math.PI / 2],
+    [-railX, 0.28, 0.58, 0, 0, Math.PI / 2],
+    [railX, 0.28, -0.58, 0, 0, Math.PI / 2],
+    [railX, 0.28, 0.58, 0, 0, Math.PI / 2],
+  ]));
+
+  // Querstreben zwischen den beiden Brückenträgern
+  const braceX = Math.max(0.8, railX - 1.4);
+  const midX = railX * 0.42;
+  bridge.add(makeInstanced(new THREE.BoxGeometry(0.16, 0.14, 0.92), darkSteelMat, [
+    [-braceX, 0.28, 0],
+    [braceX, 0.28, 0],
+    [-midX, 0.28, 0],
+    [midX, 0.28, 0],
+  ]));
+
+  // Zwei Warnleuchten an der Unterseite der Brücke
+  const beaconGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.16, 10);
+  const beaconX = Math.max(0.6, railX - 0.7);
+  for (const sx of [-1, 1]) {
+    const b = new THREE.Mesh(beaconGeo, beaconMat);
+    b.position.set(sx * beaconX, 0.10, 0);
+    bridge.add(b);
+    addGlowHalo(bridge, { color: 0xffc845, size: 1.4, opacity: 0.34, pos: [sx * beaconX, 0.04, 0] });
+  }
+
+  root.add(bridge);
+  if (scene?.add) scene.add(root);
+  return { root, bridge, railY };
+}
+
+const TIER_THEMES = {
+  1: {
+    name: 'Can-Em-All Classic',
+    upper: 0xf27d1a,
+    lower: 0x219653,
+    fog: 0xe88a45,
+    bg: 0xef9045,
+    exposure: 1.12,
+    envIntensity: 0.85,
+    led: 0xd8f8ff,
+    ledEmissive: 0xd8f8ff,
+    ledIntensity: 1.4,
+    ledHalo: 0xa4f2ff,
+  },
+  2: {
+    name: 'High-Tech-Werk',
+    upper: 0x1b6ca8,
+    lower: 0x1fa87a,
+    fog: 0x9ad1f5,
+    bg: 0x9ad1f5,
+    exposure: 1.18,
+    envIntensity: 0.95,
+    led: 0x4ff6ff,
+    ledEmissive: 0x00e5ff,
+    ledIntensity: 2.1,
+    ledHalo: 0x38ecff,
+  },
+  3: {
+    name: 'Mega-Recycling-Zentrale',
+    upper: 0x1f242c,
+    lower: 0xc97b14,
+    fog: 0xd99b38,
+    bg: 0xd99b38,
+    exposure: 1.22,
+    envIntensity: 1.05,
+    led: 0xffe07a,
+    ledEmissive: 0xffb700,
+    ledIntensity: 2.0,
+    ledHalo: 0xffcc44,
+  },
+};
+
+/**
+ * Passt die Hallen-Optik an die Prestige-Werk-Stufe (`tier = 1, 2, 3+`) an.
+ * Optionale `refs`: `{ upperWallMats, lowerWallMats, pipeLedMat }`.
+ */
+export function applyTierTheme(scene, renderer, tier, refs = {}) {
+  const numTier = Number(tier);
+  const t = Number.isFinite(numTier) ? numTier : 1;
+  const key = t >= 3 ? 3 : (t === 2 ? 2 : 1);
+  const theme = TIER_THEMES[key];
+
+  if (scene?.fog?.color?.setHex) scene.fog.color.setHex(theme.fog);
+  if (scene?.background?.isColor) scene.background.setHex(theme.bg);
+  if (scene && Number.isFinite(theme.envIntensity)) scene.environmentIntensity = theme.envIntensity;
+  if (renderer && Number.isFinite(theme.exposure)) renderer.toneMappingExposure = theme.exposure;
+
+  const applyMatColor = (target, hex) => {
+    const list = Array.isArray(target) ? target : (target ? [target] : []);
+    for (const item of list) {
+      const mat = item?.isMaterial ? item : item?.material;
+      if (mat?.color?.setHex) mat.color.setHex(hex);
+    }
+  };
+
+  applyMatColor(refs?.upperWallMats, theme.upper);
+  applyMatColor(refs?.lowerWallMats, theme.lower);
+
+  const ledTarget = refs?.pipeLedMat || scene?.userData?.pipeLedMat;
+  const ledList = Array.isArray(ledTarget) ? ledTarget : (ledTarget ? [ledTarget] : []);
+  for (const item of ledList) {
+    const mat = item?.isMaterial ? item : item?.material;
+    if (!mat) continue;
+    if (mat.color?.setHex) mat.color.setHex(theme.led);
+    if (mat.emissive?.setHex) mat.emissive.setHex(theme.ledEmissive);
+    if ('emissiveIntensity' in mat) mat.emissiveIntensity = theme.ledIntensity;
+  }
+
+  const haloMat = scene?.userData?.pipeLedHaloMat;
+  if (haloMat?.color?.setHex) haloMat.color.setHex(theme.ledHalo);
+
+  return { tier: key, ...theme };
 }
 
 // ---------- Partikel ----------

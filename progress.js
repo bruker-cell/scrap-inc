@@ -70,15 +70,39 @@ const base = () => ({
   dayLength: CONFIG.day.lengthSec,
   magnetRadius: 0,
   vacuumPower: 0,
+  vacuumCone: 1,
   critChance: 0,
   shinyChance: 0,
   comboBonus: 0,
   interestRate: 0,
   bitcoinChance: 0,
+  bitcoinMult: 1,
+  eventBoost: 1,
+  prestigeBonus: 0,
   conveyorSpeed: 0,
   botCount: 0,
+  botSpeed: 1,
+  craneLevel: 0,
+  craneSpeed: 1,
+  craneCap: 3,
   shredderCount: 1,
+  pressPower: 1,
+  pressBonus: 0,
+  furnaceBonus: 0,
 });
+
+function rawStat(name) {
+  let add = 0, mul = 1;
+  for (const s of SKILLS) {
+    const lvl = levelOf(s.id);
+    if (!lvl || !s.effect || s.effect.stat !== name) continue;
+    if (s.effect.add) add += s.effect.add * lvl;
+    if (s.effect.mul) mul *= Math.pow(s.effect.mul, lvl);
+  }
+  const baseVal = base()[name];
+  const val = ((Number.isFinite(baseVal) ? baseVal : 0) + add) * mul;
+  return Number.isFinite(val) ? val : 0;
+}
 
 export function levelOf(id) {
   return progress.levels[id] || 0;
@@ -98,7 +122,7 @@ export function isUnlocked(s) {
 }
 
 export function prestigeMult() {
-  return 1 + Math.max(0, (progress.tier || 1) - 1) * 0.5;
+  return 1 + Math.max(0, (progress.tier || 1) - 1) * (0.5 + rawStat('prestigeBonus') * 0.2);
 }
 
 export function prestigeTarget() {
@@ -126,14 +150,7 @@ export function doPrestige() {
 
 /** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen (inkl. Prestige). */
 export function stat(name) {
-  let add = 0, mul = 1;
-  for (const s of SKILLS) {
-    const lvl = levelOf(s.id);
-    if (!lvl || !s.effect || s.effect.stat !== name) continue;
-    if (s.effect.add) add += s.effect.add * lvl;
-    if (s.effect.mul) mul *= Math.pow(s.effect.mul, lvl);
-  }
-  const val = ((base()[name] || 0) + add) * mul;
+  const val = rawStat(name);
   return name === 'valueMult' ? val * prestigeMult() : val;
 }
 

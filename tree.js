@@ -113,7 +113,9 @@ let prestigeConfirm = false;
 
 const nodes = {};
 const lines = [];
-const view = { x: 0, y: 0, scale: 0.72 };
+const ZOOM_MIN = 0.26;
+const ZOOM_MAX = 1.5;
+const view = { x: 0, y: 0, scale: 0.42 };
 
 function applyTransform() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
@@ -121,19 +123,21 @@ function applyTransform() {
 
 function centerView() {
   const rect = viewport.getBoundingClientRect();
-  const fit = Math.min((rect.width || 900) / TREE_SIZE.width, (rect.height || 600) / TREE_SIZE.height);
-  view.scale = Math.max(0.42, Math.min(0.95, fit * 1.15));
-  view.x = (rect.width || 900) / 2 - (TREE_SIZE.width / 2) * view.scale;
-  view.y = (rect.height || 600) / 2 - (TREE_SIZE.height / 2) * view.scale;
+  const w = rect.width || 1100;
+  const h = rect.height || 660;
+  const fit = Math.min(w / TREE_SIZE.width, h / TREE_SIZE.height);
+  view.scale = Math.max(ZOOM_MIN, Math.min(0.92, fit * 1.02));
+  view.x = w / 2 - (TREE_SIZE.width / 2) * view.scale;
+  view.y = h / 2 - (TREE_SIZE.height / 2) * view.scale;
   applyTransform();
 }
 
-// Ast-Überschriften im Baum platzieren
+// Ast-Überschriften im Baum platzieren (2600x1800, Zentrum 1300/900)
 const branchSpots = {
-  blau:  { x: 370,  y: 260 },
-  rot:   { x: 1630, y: 260 },
-  gruen: { x: 1000, y: 95 },
-  gelb:  { x: 1000, y: 1360 },
+  blau:  { x: 370,  y: 495 },
+  rot:   { x: 2230, y: 430 },
+  gruen: { x: 1300, y: 55 },
+  gelb:  { x: 1300, y: 1758 },
 };
 for (const [key, pos] of Object.entries(branchSpots)) {
   const b = BRANCHES[key];
@@ -325,7 +329,7 @@ viewport.addEventListener('wheel', (e) => {
   const mx = e.clientX - rect.left;
   const my = e.clientY - rect.top;
   const factor = e.deltaY < 0 ? 1.12 : 0.89;
-  const nextScale = Math.max(0.35, Math.min(1.65, view.scale * factor));
+  const nextScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, view.scale * factor));
   view.x = mx - (mx - view.x) * (nextScale / view.scale);
   view.y = my - (my - view.y) * (nextScale / view.scale);
   view.scale = nextScale;
@@ -340,7 +344,7 @@ panel.querySelectorAll('.zbtn').forEach((b) => {
     const cx = rect.width / 2;
     const cy = rect.height / 2;
     const factor = z === '+' ? 1.2 : 0.82;
-    const nextScale = Math.max(0.35, Math.min(1.65, view.scale * factor));
+    const nextScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, view.scale * factor));
     view.x = cx - (cx - view.x) * (nextScale / view.scale);
     view.y = cy - (cy - view.y) * (nextScale / view.scale);
     view.scale = nextScale;
@@ -366,7 +370,7 @@ prestigebtn.addEventListener('click', () => {
     prestigeConfirm = true;
     updatePrestigeButton();
     const tier = progress.tier || 1;
-    const nextMult = (prestigeMult() + 0.5).toFixed(1).replace('.', ',');
+    const nextMult = (1 + tier * 0.5).toFixed(1).replace('.', ',');
     info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (alle Tages-Upgrades werden zurückgesetzt)!</span>`;
     return;
   }
