@@ -1,9 +1,13 @@
-// Schrottwerk – Meilenstein 1: ein Raum, Tor mit Lieferton, Eimer, ein Schredder.
+// Schrottwerk – Meilenstein 2: Skilltree-Upgrades, Sauger, Magnet, Förderband, Bots, 2. Schredder, Shiny & Bitcoin.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { progress, load, save, stat } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import { setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles } from './visuals.js';
+
+const params = new URLSearchParams(location.search);
+const isDemo = params.get('demo') === '1';
+const safeSave = () => { if (!isDemo) save(); };
 
 load();   // Speicherstand holen
 
@@ -172,9 +176,7 @@ const shaft = createLightShaft(scene, { ROOM, GATE });
 const updateDust = createDust(scene, { ROOM });
 const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
 const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
-const machineGlow = new THREE.PointLight(0xff7a30, 0, 7);
-machineGlow.position.set(8.5, 2.4, -2);
-scene.add(machineGlow);
+const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
 
 // Draußen: Schrotthalde als Kulisse
 (function buildOutside() {
@@ -199,66 +201,151 @@ scene.add(machineGlow);
 
 // ---------- Schredder + Förderband ----------
 const MACHINE = { x: 8.5, z: -2, w: 3, d: 3, h: 1.5 };
-const machineGroup = new THREE.Group();
-machineGroup.position.set(MACHINE.x, 0, MACHINE.z);
-scene.add(machineGroup);
-function mbox(w, h, d, color, x, y, z, emissive = 0x000000) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, emissive }));
-  m.position.set(x, y, z);
-  m.castShadow = m.receiveShadow = true;
-  machineGroup.add(m);
-  return m;
-}
-const machineBody = mbox(MACHINE.w, MACHINE.h, MACHINE.d, 0x2f6fb5, 0, MACHINE.h / 2, 0); // Gehäuse
-mbox(MACHINE.w + 0.2, 0.15, MACHINE.d + 0.2, 0x1c1c1c, 0, 0.08, 0);                   // Sockel
-// Trichter: vier schräge Wände
-const hopper = new THREE.Group();
-hopper.position.set(0, MACHINE.h, 0);
-machineGroup.add(hopper);
-const hopMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.6, metalness: 0, emissive: 0x6b5200, side: THREE.DoubleSide });
-const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.1, 0.9, 4, 1, true), hopMat);
-funnel.rotation.y = Math.PI / 4;
-funnel.position.y = 0.45;
-funnel.castShadow = true;
-hopper.add(funnel);
-const hopperHit = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 2.8), new THREE.MeshBasicMaterial({ visible: false }));
-hopperHit.position.set(0, 0.5, 0);
-hopperHit.userData.hopper = true;
-hopper.add(hopperHit);
-// Details: Warnstreifen, Bedienpult, Rohr, Ausgabeschacht, Walzen
-const stripe = new THREE.Mesh(new THREE.BoxGeometry(MACHINE.w + 0.04, 0.22, MACHINE.d + 0.04), new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 }));
-stripe.material.map.repeat.set(6, 1);
-stripe.position.set(0, 0.35, 0);
-machineGroup.add(stripe);
-mbox(1.0, 0.7, 0.35, 0x24313f, -0.95, 1.0, MACHINE.d / 2 + 0.17);                       // Bedienpult vorn
-mbox(0.8, 0.4, 0.05, 0x0c1a10, -0.95, 1.08, MACHINE.d / 2 + 0.36, 0x1fd16a);             // Bildschirm
-for (let i = 0; i < 3; i++) mbox(0.16, 0.16, 0.08, [0xd63a2a, 0xf5c518, 0x3fd17a][i], -1.2 + i * 0.25, 0.77, MACHINE.d / 2 + 0.38);
-mbox(0.35, 3.0, 0.35, 0x8a8f98, -MACHINE.w / 2 + 0.3, 1.5, -MACHINE.d / 2 + 0.3);     // Abluftrohr
-mbox(0.55, 0.25, 0.55, 0x2b2b2b, -MACHINE.w / 2 + 0.3, 3.05, -MACHINE.d / 2 + 0.3);
-mbox(0.9, 0.45, 0.7, 0x1c1c1c, 0.05, 0.8, MACHINE.d / 2 + 0.3);                        // Ausgabeschacht
-mbox(0.9, 0.08, 0.7, 0x8a8f98, 0.05, 0.55, MACHINE.d / 2 + 0.55);
-const rollers = [];
-for (const sx of [-0.4, 0.4]) {                  // Zahnwalzen im Trichter
-  const r = new THREE.Group();
-  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.2, 10), new THREE.MeshStandardMaterial({ color: 0x555b63, roughness: 0.5, metalness: 0.6 }));
-  cyl.rotation.z = Math.PI / 2;
-  r.add(cyl);
-  for (let k = 0; k < 8; k++) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.14, 0.14), new THREE.MeshStandardMaterial({ color: 0xd6dbe0, metalness: 0.7, roughness: 0.4 }));
-    t.position.set(0, Math.sin(k * Math.PI / 4) * 0.36, Math.cos(k * Math.PI / 4) * 0.36);
-    t.rotation.x = k * Math.PI / 4;
-    r.add(t);
-  }
-  r.position.set(0, 0.1, sx);
-  hopper.add(r);
-  rollers.push(r);
-}
-const statusLight = mbox(0.4, 0.4, 0.4, 0x331100, MACHINE.w / 2 - 0.4, MACHINE.h + 0.25, MACHINE.d / 2 - 0.4);
-// Förderband nach Süden
+const MACHINE2 = { x: 8.5, z: -7.5, w: 3, d: 3, h: 1.5 };
 const BELT = { x: MACHINE.x, z0: MACHINE.z + MACHINE.d / 2, z1: 9 };
-box(1.2, 0.5, BELT.z1 - BELT.z0, 0x2b2b2b, BELT.x, 0.25, (BELT.z0 + BELT.z1) / 2);
-box(1.0, 0.06, BELT.z1 - BELT.z0 - 0.1, 0x555b63, BELT.x, 0.53, (BELT.z0 + BELT.z1) / 2, { noShadow: true });
-box(1.6, 0.9, 1.4, 0x3fa56a, BELT.x, 0.45, BELT.z1 + 0.9);   // Sammelbox am Ende
+
+function createShredder(idx, x, z, beltZ1) {
+  const root = new THREE.Group();
+  scene.add(root);
+  const w = MACHINE.w, d = MACHINE.d, h = MACHINE.h;
+
+  const machineGroup = new THREE.Group();
+  machineGroup.position.set(x, 0, z);
+  root.add(machineGroup);
+
+  function mbox(bw, bh, bd, color, px, py, pz, emissive = 0x000000) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, emissive }));
+    m.position.set(px, py, pz);
+    m.castShadow = m.receiveShadow = true;
+    machineGroup.add(m);
+    return m;
+  }
+
+  const machineBody = mbox(w, h, d, 0x2f6fb5, 0, h / 2, 0);
+  mbox(w + 0.2, 0.15, d + 0.2, 0x1c1c1c, 0, 0.08, 0);
+
+  const hopper = new THREE.Group();
+  hopper.position.set(0, h, 0);
+  machineGroup.add(hopper);
+  const hopMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.6, metalness: 0, emissive: 0x6b5200, side: THREE.DoubleSide });
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.1, 0.9, 4, 1, true), hopMat);
+  funnel.rotation.y = Math.PI / 4;
+  funnel.position.y = 0.45;
+  funnel.castShadow = true;
+  hopper.add(funnel);
+  const hopperHit = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 2.8), new THREE.MeshBasicMaterial({ visible: false }));
+  hopperHit.position.set(0, 0.5, 0);
+  hopperHit.userData.hopper = true;
+  hopperHit.userData.shredderIndex = idx;
+  hopper.add(hopperHit);
+
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.22, d + 0.04), new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 }));
+  stripe.material.map.repeat.set(6, 1);
+  stripe.position.set(0, 0.35, 0);
+  machineGroup.add(stripe);
+  mbox(1.0, 0.7, 0.35, 0x24313f, -0.95, 1.0, d / 2 + 0.17);
+  mbox(0.8, 0.4, 0.05, 0x0c1a10, -0.95, 1.08, d / 2 + 0.36, 0x1fd16a);
+  for (let i = 0; i < 3; i++) mbox(0.16, 0.16, 0.08, [0xd63a2a, 0xf5c518, 0x3fd17a][i], -1.2 + i * 0.25, 0.77, d / 2 + 0.38);
+  mbox(0.35, 3.0, 0.35, 0x8a8f98, -w / 2 + 0.3, 1.5, -d / 2 + 0.3);
+  mbox(0.55, 0.25, 0.55, 0x2b2b2b, -w / 2 + 0.3, 3.05, -d / 2 + 0.3);
+  mbox(0.9, 0.45, 0.7, 0x1c1c1c, 0.05, 0.8, d / 2 + 0.3);
+  mbox(0.9, 0.08, 0.7, 0x8a8f98, 0.05, 0.55, d / 2 + 0.55);
+
+  const rollers = [];
+  for (const sx of [-0.4, 0.4]) {
+    const r = new THREE.Group();
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.2, 10), new THREE.MeshStandardMaterial({ color: 0x555b63, roughness: 0.5, metalness: 0.6 }));
+    cyl.rotation.z = Math.PI / 2;
+    r.add(cyl);
+    for (let k = 0; k < 8; k++) {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.14, 0.14), new THREE.MeshStandardMaterial({ color: 0xd6dbe0, metalness: 0.7, roughness: 0.4 }));
+      t.position.set(0, Math.sin(k * Math.PI / 4) * 0.36, Math.cos(k * Math.PI / 4) * 0.36);
+      t.rotation.x = k * Math.PI / 4;
+      r.add(t);
+    }
+    r.position.set(0, 0.1, sx);
+    hopper.add(r);
+    rollers.push(r);
+  }
+  const statusLight = mbox(0.4, 0.4, 0.4, 0x331100, w / 2 - 0.4, h + 0.25, d / 2 - 0.4);
+
+  const machineGlow = new THREE.PointLight(0xff7a30, 0, 7);
+  machineGlow.position.set(x, 2.4, z);
+  root.add(machineGlow);
+
+  // Ausgabeband nach Süden
+  const beltZ0 = z + d / 2;
+  const beltLen = Math.max(0.8, beltZ1 - beltZ0);
+  const rbox = (bw, bh, bd, color, px, py, pz, noShadow = false) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.15 }));
+    m.position.set(px, py, pz);
+    m.castShadow = !noShadow; m.receiveShadow = true;
+    root.add(m);
+    return m;
+  };
+  rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2);
+  rbox(1.0, 0.06, Math.max(0.5, beltLen - 0.1), 0x555b63, x, 0.53, (beltZ0 + beltZ1) / 2, true);
+  const binD = idx === 0 ? 1.4 : 0.9;
+  const binZ = idx === 0 ? beltZ1 + 0.9 : beltZ1 + 0.55;
+  rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ);
+
+  return { idx, root, x, z, w, d, h, beltZ0, beltZ1, machineGroup, machineBody, hopperHit, rollers, statusLight, machineGlow };
+}
+
+const shredders = [
+  createShredder(0, MACHINE.x, MACHINE.z, BELT.z1),
+  createShredder(1, MACHINE2.x, MACHINE2.z, -4.6),
+];
+shredders[1].root.visible = false;
+
+// Boden-Förderband von Lieferzone (0, -10) Richtung Schredder (6.5, -2)
+const HALL_CONVEYOR = { x0: 0, z0: -10, x1: 6.5, z1: -2 };
+const hallBeltDx = HALL_CONVEYOR.x1 - HALL_CONVEYOR.x0;
+const hallBeltDz = HALL_CONVEYOR.z1 - HALL_CONVEYOR.z0;
+const hallBeltLen = Math.hypot(hallBeltDx, hallBeltDz);
+const hallBeltTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#363b42';
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#f5c518';
+  g.lineWidth = 12;
+  for (const y of [32, 96]) {
+    g.beginPath();
+    g.moveTo(16, y - 24); g.lineTo(64, y + 14); g.lineTo(112, y - 24);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1, Math.round(hallBeltLen / 1.4));
+  return t;
+})();
+const hallConveyorGroup = new THREE.Group();
+hallConveyorGroup.position.set((HALL_CONVEYOR.x0 + HALL_CONVEYOR.x1) / 2, 0, (HALL_CONVEYOR.z0 + HALL_CONVEYOR.z1) / 2);
+hallConveyorGroup.rotation.y = Math.atan2(hallBeltDx, hallBeltDz);
+(() => {
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x24282e, roughness: 0.6, metalness: 0.4 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.5, metalness: 0.2 });
+  const track = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.09, hallBeltLen), new THREE.MeshStandardMaterial({ map: hallBeltTex, roughness: 0.7 }));
+  track.position.y = 0.05;
+  track.receiveShadow = true;
+  hallConveyorGroup.add(track);
+  for (const sx of [-0.74, 0.74]) {
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.17, hallBeltLen), railMat);
+    r.position.set(sx, 0.085, 0); r.castShadow = r.receiveShadow = true;
+    hallConveyorGroup.add(r);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, hallBeltLen), trimMat);
+    cap.position.set(sx, 0.18, 0);
+    hallConveyorGroup.add(cap);
+  }
+  const chute = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 0.5), trimMat);
+  chute.position.set(0, 0.25, hallBeltLen / 2 - 0.15);
+  chute.castShadow = chute.receiveShadow = true;
+  hallConveyorGroup.add(chute);
+})();
+hallConveyorGroup.visible = false;
+scene.add(hallConveyorGroup);
 
 // ---------- Schrott ----------
 const scrapTypes = Object.keys(CONFIG.scrap);
@@ -268,7 +355,11 @@ function pickScrapType() {
   return scrapTypes[0];
 }
 const scrapMats = {};
-for (const t of scrapTypes) scrapMats[t] = new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.2 });
+const shinyScrapMats = {};
+for (const t of scrapTypes) {
+  scrapMats[t] = new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.2 });
+  shinyScrapMats[t] = new THREE.MeshStandardMaterial({ color: 0xffe070, emissive: 0xffb820, emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.85 });
+}
 const scrapGeo = {
   blech: new THREE.BoxGeometry(0.55, 0.12, 0.42),
   motorBody: new THREE.BoxGeometry(0.45, 0.4, 0.45),
@@ -277,14 +368,46 @@ const scrapGeo = {
   chip: new THREE.BoxGeometry(0.12, 0.08, 0.12),
 };
 const chipMat = new THREE.MeshStandardMaterial({ color: 0xf5c518 });
-function makeScrap(type) {
+const shinyChipMat = new THREE.MeshStandardMaterial({ color: 0xfff2a8, emissive: 0xffd24a, emissiveIntensity: 0.8, metalness: 0.85, roughness: 0.2 });
+const bitcoinGeo = {
+  disc: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 18),
+  rim: new THREE.TorusGeometry(0.26, 0.028, 6, 18),
+  bar: new THREE.BoxGeometry(0.055, 0.11, 0.28),
+  cross: new THREE.BoxGeometry(0.16, 0.11, 0.055),
+};
+const bitcoinMat = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.75, metalness: 0.85, roughness: 0.2 });
+const bitcoinDetailMat = new THREE.MeshStandardMaterial({ color: 0xfff5b8, emissive: 0xffd24a, emissiveIntensity: 0.55, metalness: 0.9, roughness: 0.15 });
+
+function makeBitcoinScrap() {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(bitcoinGeo.disc, bitcoinMat);
+  disc.castShadow = true;
+  g.add(disc);
+  const rim = new THREE.Mesh(bitcoinGeo.rim, bitcoinDetailMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.035;
+  g.add(rim);
+  const vbar = new THREE.Mesh(bitcoinGeo.bar, bitcoinDetailMat);
+  vbar.position.y = 0.01;
+  g.add(vbar);
+  for (const dz of [-0.07, 0.07]) {
+    const c = new THREE.Mesh(bitcoinGeo.cross, bitcoinDetailMat);
+    c.position.set(0.02, 0.01, dz);
+    g.add(c);
+  }
+  g.userData = { scrap: true, type: 'elektronik', shiny: false, bitcoin: true, half: 0.05 };
+  return g;
+}
+
+function makeScrap(type, shiny = false) {
   const g = new THREE.Group();
   const mk = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  const bodyMat = shiny ? shinyScrapMats[type] : scrapMats[type];
   let half = 0.2;
-  if (type === 'blech') { mk(scrapGeo.blech, scrapMats.blech); half = 0.06; }
-  else if (type === 'motor') { mk(scrapGeo.motorBody, scrapMats.motor); mk(scrapGeo.motorCyl, scrapMats.blech, 0, 0.3, 0); half = 0.2; }
-  else { mk(scrapGeo.board, scrapMats.elektronik); mk(scrapGeo.chip, chipMat, 0.1, 0.09, 0); half = 0.06; }
-  g.userData = { scrap: true, type, half };
+  if (type === 'blech') { mk(scrapGeo.blech, bodyMat); half = 0.06; }
+  else if (type === 'motor') { mk(scrapGeo.motorBody, bodyMat); mk(scrapGeo.motorCyl, shiny ? shinyScrapMats.blech : scrapMats.blech, 0, 0.3, 0); half = 0.2; }
+  else { mk(scrapGeo.board, bodyMat); mk(scrapGeo.chip, shiny ? shinyChipMat : chipMat, 0.1, 0.09, 0); half = 0.06; }
+  g.userData = { scrap: true, type, shiny: !!shiny, bitcoin: false, half };
   return g;
 }
 
@@ -294,32 +417,38 @@ const productGeo = {
   muenze: new THREE.CylinderGeometry(0.17, 0.17, 0.035, 18),
 };
 const productMats = {};
-function makeProduct(kind) {
-  const def = CONFIG.products[kind];
+function makeProduct(kind, opts = {}) {
+  const def = CONFIG.products[kind] || CONFIG.products.stahl;
   productMats[kind] = productMats[kind] || new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.35, metalness: 0.4, emissive: def.color, emissiveIntensity: 0.3 });
   const g = new THREE.Group();
   if (def.shape === 'barren') {
     const m = new THREE.Mesh(productGeo.barren, productMats[kind]);
     m.castShadow = true;
     g.add(m);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.16), productMats[kind]);   // abgesetzte Oberseite
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.16), productMats[kind]);
     top.position.y = 0.09;
     g.add(top);
   } else {
-    for (let i = 0; i < 3; i++) {                  // kleiner Münzstapel
+    for (let i = 0; i < 3; i++) {
       const m = new THREE.Mesh(productGeo.muenze, productMats[kind]);
       m.position.set(i * 0.02, 0.02 + i * 0.04, 0);
       m.castShadow = true;
       g.add(m);
     }
   }
+  if (opts.crit || opts.shiny || opts.bitcoin) g.scale.setScalar(1.18);
   return g;
 }
 
 const floorScrap = [];   // liegt am Boden und kann aufgehoben werden
 function spawnDelivery() {
-  for (let i = 0; i < Math.round(stat('pieces')); i++) {
-    const g = makeScrap(pickScrapType());
+  const btcChance = stat('bitcoinChance');
+  const shChance = stat('shinyChance');
+  const count = Math.round(stat('pieces'));
+  for (let i = 0; i < count; i++) {
+    const isBtc = btcChance > 0 && Math.random() < btcChance;
+    const isShiny = !isBtc && shChance > 0 && Math.random() < shChance;
+    const g = isBtc ? makeBitcoinScrap() : makeScrap(pickScrapType(), isShiny);
     g.position.set(rand(-2.2, 2.2), rand(2.5, 4.2), -ROOM.z - 1.5 - i * 0.25);   // draußen vor dem Tor
     g.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
     g.userData.vy = rand(0, 2);
@@ -371,18 +500,52 @@ function blip(freq, dur = 0.08, vol = 0.12) {
   o.start(); o.stop(audio.currentTime + dur);
 }
 
+// ---------- Hilfen für Schrott-Einträge (abwärtskompatibel) ----------
+function itemType(item) { return typeof item === 'string' ? item : (item?.type || 'blech'); }
+function itemWeight(item) {
+  if (item && typeof item === 'object' && item.bitcoin) return 1;
+  return CONFIG.scrap[itemType(item)]?.weight || 1;
+}
+function itemBaseValue(item) {
+  if (item && typeof item === 'object' && item.bitcoin) return 300;
+  const base = CONFIG.scrap[itemType(item)]?.value || 10;
+  return (item && typeof item === 'object' && item.shiny) ? base * 2 : base;
+}
+function itemProduct(item) {
+  if (item && typeof item === 'object' && item.bitcoin) return 'gold';
+  return CONFIG.scrap[itemType(item)]?.product || 'stahl';
+}
+function makeBucketItem(obj) {
+  return {
+    type: obj.userData.type || 'blech',
+    shiny: !!obj.userData.shiny,
+    bitcoin: !!obj.userData.bitcoin,
+  };
+}
+function scrapObjWeight(obj) {
+  if (obj.userData.bitcoin) return 1;
+  return CONFIG.scrap[obj.userData.type || 'blech']?.weight || 1;
+}
+
 // ---------- Spielzustand ----------
 const state = {
   money: progress.money, day: progress.day, time: 0,
   phase: 'day',                     // day, evening (Aufzug offen), riding, tree
   elevOpen: false, elevDoor: 0, rideT: 0, dayStartMoney: progress.money,
   nextDelivery: 0, announcing: 0, gateOpen: 0, gateTimer: 0, announceLeft: 0,
-  bucket: [],                       // Liste von Typen
+  bucket: [],                       // Liste von { type, shiny, bitcoin }
   queue: [], current: null, busy: 0,
-  belt: [],                         // Teile auf dem Förderband
+  belt: [],                         // Teile auf Ausgabe-Förderband 1
+  queue2: [], current2: null, busy2: 0,
+  belt2: [],                        // Teile auf Ausgabe-Förderband 2
+  combo: 0, comboTimer: 0,
   deliveryTimes: [],
 };
-function bucketSlots() { return state.bucket.reduce((s, t) => s + CONFIG.scrap[t].weight, 0); }
+const shredderSlots = [
+  { qKey: 'queue', cKey: 'current', bKey: 'busy', beltKey: 'belt' },
+  { qKey: 'queue2', cKey: 'current2', bKey: 'busy2', beltKey: 'belt2' },
+];
+function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(item), 0); }
 
 function startDay() {
   state.time = 0; state.nextDelivery = 0;
@@ -398,19 +561,26 @@ function banner(text, sec = 3) {
   clearTimeout(banner.t);
   banner.t = setTimeout(() => (b.style.opacity = 0), sec * 1000);
 }
-function popup(worldPos, text) {
+
+let popupSlot = 0;
+let lastPopupTime = 0;
+function popup(worldPos, text, opts = {}) {
   const v = worldPos.clone().project(camera);
   if (v.z > 1) return;
+  const now = performance.now();
+  popupSlot = now - lastPopupTime < 650 ? (popupSlot + 1) % 5 : 0;
+  lastPopupTime = now;
   const el = document.createElement('div');
   el.className = 'pop'; el.textContent = text;
+  if (opts.color) el.style.color = opts.color;
   el.style.left = ((v.x + 1) / 2) * innerWidth + 'px';
-  el.style.top = ((1 - v.y) / 2) * innerHeight + 'px';
+  el.style.top = (((1 - v.y) / 2) * innerHeight - popupSlot * 26) + 'px';
   document.body.appendChild(el);
   requestAnimationFrame(() => { el.style.transform = 'translateY(-50px)'; el.style.opacity = 0; });
   setTimeout(() => el.remove(), 1100);
 }
 
-// ---------- Eimer in der Hand ----------
+// ---------- Eimer & Sauger-Kanone in der Hand ----------
 const bucketModel = new THREE.Group();
 const bMat = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide });
 const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.3, 14, 1, true), bMat);
@@ -425,19 +595,124 @@ bucketModel.scale.setScalar(0.8);
 bucketModel.position.set(0.42, -0.36, -0.75);
 bucketModel.rotation.set(0.2, 0, 0.1);
 camera.add(bucketModel);
+
+// Sauger-Kanone (Can-'Em-All-Stil: Orange & Cyan)
+const vacuumModel = new THREE.Group();
+const vacOrange = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.45, metalness: 0.25 });
+const vacDark = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5, metalness: 0.55 });
+const vacCyan = new THREE.MeshStandardMaterial({ color: 0x28d7ff, emissive: 0x0b7b9e, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.5 });
+const vacBody = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.46), vacOrange);
+const vacBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.36, 12), vacDark);
+vacBarrel.rotation.x = Math.PI / 2;
+vacBarrel.position.set(0, 0.01, -0.34);
+const vacTip = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.085, 0.14, 14, 1, true), vacCyan);
+vacTip.material.side = THREE.DoubleSide;
+vacTip.rotation.x = Math.PI / 2;
+vacTip.position.set(0, 0.01, -0.56);
+const vacTank = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.28, 12), new THREE.MeshStandardMaterial({ color: 0x103340, transparent: true, opacity: 0.6, roughness: 0.2 }));
+vacTank.rotation.x = Math.PI / 2;
+vacTank.position.set(0, 0.14, -0.02);
+const vFill = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.24, 10), vacCyan);
+vFill.rotation.x = Math.PI / 2;
+vFill.position.set(0, 0.14, -0.02);
+const vacRing = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.016, 6, 14), vacCyan);
+vacRing.position.set(0, 0.01, -0.22);
+const vacGrip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.10), vacDark);
+vacGrip.position.set(0, -0.14, 0.10);
+vacGrip.rotation.x = 0.25;
+const nozzleTip = new THREE.Object3D();
+nozzleTip.position.set(0, 0.01, -0.62);
+vacuumModel.add(vacBody, vacBarrel, vacTip, vacTank, vFill, vacRing, vacGrip, nozzleTip);
+vacuumModel.position.set(0.40, -0.34, -0.72);
+vacuumModel.rotation.set(0.08, 0.08, 0);
+vacuumModel.visible = false;
+camera.add(vacuumModel);
+
+function updateToolLayout() {
+  const portrait = camera.aspect < 1;
+  bucketModel.position.x = portrait ? 0.20 : 0.42;
+  vacuumModel.position.x = portrait ? 0.18 : 0.40;
+}
+updateToolLayout();
+
 function updateBucketModel() {
-  const f = Math.min(1, bucketSlots() / stat('slots'));
+  const cap = Math.max(1, stat('slots'));
+  const f = Math.min(1, bucketSlots() / cap);
   bFill.visible = f > 0;
   bFill.scale.y = Math.max(0.05, f);
   bFill.position.y = -0.15 + 0.125 * bFill.scale.y;
+  vFill.visible = f > 0;
+  vFill.scale.y = Math.max(0.05, f);
+  const hasVac = stat('vacuumPower') > 0;
+  vacuumModel.visible = hasVac;
+  bucketModel.visible = !hasVac;
 }
+
+// ---------- Sammel-Bots ----------
+const bots = [];
+const botBodyGeo = new THREE.BoxGeometry(0.66, 0.32, 0.78);
+const botWheelGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.1, 12);
+const botTrayGeo = new THREE.BoxGeometry(0.54, 0.06, 0.54);
+const botAntGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.35, 6);
+const botLedGeo = new THREE.SphereGeometry(0.075, 10, 8);
+const botBodyMat = new THREE.MeshStandardMaterial({ color: 0x3aa0ff, roughness: 0.45, metalness: 0.35 });
+const botWheelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.7, metalness: 0.3 });
+const botTrayMat = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.5, metalness: 0.2 });
+
+function createBot(idx) {
+  const mesh = new THREE.Group();
+  const body = new THREE.Mesh(botBodyGeo, botBodyMat);
+  body.position.y = 0.26; body.castShadow = body.receiveShadow = true;
+  mesh.add(body);
+  const tray = new THREE.Mesh(botTrayGeo, botTrayMat);
+  tray.position.y = 0.44; tray.castShadow = true;
+  mesh.add(tray);
+  for (const sx of [-0.36, 0.36]) {
+    for (const sz of [-0.24, 0.24]) {
+      const w = new THREE.Mesh(botWheelGeo, botWheelMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(sx, 0.14, sz);
+      w.castShadow = true;
+      mesh.add(w);
+    }
+  }
+  const ant = new THREE.Mesh(botAntGeo, botWheelMat);
+  ant.position.set(-0.22, 0.58, -0.26);
+  mesh.add(ant);
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x22ff66, emissive: 0x22ff66, emissiveIntensity: 0.8 });
+  const led = new THREE.Mesh(botLedGeo, ledMat);
+  led.position.set(-0.22, 0.78, -0.26);
+  mesh.add(led);
+
+  const hx = 5.0, hz = 0.5 + idx * 1.4;
+  mesh.position.set(hx, 0, hz);
+  scene.add(mesh);
+  return { idx, mesh, ledMat, x: hx, z: hz, homeX: hx, homeZ: hz, mode: 'idle', targetObj: null, carrying: null, carriedMesh: null };
+}
+
+function syncBots() {
+  const count = Math.max(0, Math.round(stat('botCount')));
+  while (bots.length < count) bots.push(createBot(bots.length));
+  for (let i = 0; i < bots.length; i++) bots[i].mesh.visible = i < count;
+}
+
+function syncFactoryUpgrades() {
+  hallConveyorGroup.visible = stat('conveyorSpeed') > 0;
+  shredders[1].root.visible = stat('shredderCount') >= 2;
+  syncBots();
+  updateBucketModel();
+  updateToolLayout();
+}
+syncFactoryUpgrades();
 
 // ---------- Eingabe ----------
 const keys = {};
 const player = { x: 0, z: 10, yaw: 0, pitch: 0 };
+let mouseDown = false;
+let vacFireTimer = 0;
 addEventListener('keydown', (e) => (keys[e.code] = true));
 addEventListener('keyup', (e) => (keys[e.code] = false));
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });   // keine hängenden Tasten
+addEventListener('blur', () => { mouseDown = false; for (const k in keys) keys[k] = false; });   // keine hängenden Tasten
 $('overlay').addEventListener('click', () => {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
   audio.resume();
@@ -445,63 +720,112 @@ $('overlay').addEventListener('click', () => {
   $('overlay').style.display = 'none';
 });
 document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement && (state.phase === 'day' || state.phase === 'evening')) $('overlay').style.display = 'flex';
+  if (!document.pointerLockElement) {
+    mouseDown = false;
+    if (state.phase === 'day' || state.phase === 'evening') $('overlay').style.display = 'flex';
+  }
 });
 addEventListener('mousemove', (e) => {
   if (!document.pointerLockElement) return;
   player.yaw -= e.movementX * 0.0022;
   player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY * 0.0022));
 });
-addEventListener('mousedown', (e) => { if (e.button === 0 && document.pointerLockElement) useBucket(); });
+addEventListener('mousedown', (e) => {
+  if (e.button === 0 && document.pointerLockElement) {
+    mouseDown = true;
+    vacFireTimer = 0;
+    if (stat('vacuumPower') <= 0) useBucket();
+  }
+});
+addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; });
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  updateToolLayout();
 });
 
 // ---------- Zielen und Benutzen ----------
 const ray = new THREE.Raycaster();
 ray.far = CONFIG.player.reach;
-function lookTarget() {
+function lookTarget(maxReach = stat('reach')) {
   camera.updateMatrixWorld();
-  ray.far = stat('reach');
+  ray.far = maxReach;
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = ray.intersectObjects([...floorScrap, hopperHit, machineBody], true);
+  const targets = [...floorScrap, shredders[0].hopperHit, shredders[0].machineBody];
+  if (shredders[1].root.visible) targets.push(shredders[1].hopperHit, shredders[1].machineBody);
+  const hits = ray.intersectObjects(targets, true);
   for (const h of hits) {
-    if (h.object === machineBody) return null;
-    if (h.object.userData.hopper) return { kind: 'hopper' };
+    if (h.object === shredders[0].machineBody || h.object === shredders[1].machineBody) return null;
+    if (h.object.userData.hopper) return { kind: 'hopper', shredderIndex: h.object.userData.shredderIndex || 0, point: h.point };
     let o = h.object;
     while (o && !o.userData.scrap) o = o.parent;
-    if (o && !o.userData.falling) return { kind: 'scrap', obj: o };
+    if (o && !o.userData.falling && !o.userData.carriedByBot) return { kind: 'scrap', obj: o };
   }
   return null;
 }
+
+function registerCombo(increment = true) {
+  if (stat('comboBonus') <= 0) return;
+  if (increment) {
+    state.combo = state.comboTimer > 0 ? Math.min(10, state.combo + 1) : 1;
+  } else if (state.combo === 0) {
+    state.combo = 1;
+  }
+  state.comboTimer = 5.0;
+}
+
+function enqueueScrap(item, shredderIdx = 0) {
+  if (shredderIdx === 1 && stat('shredderCount') >= 2) state.queue2.push(item);
+  else state.queue.push(item);
+  registerCombo(true);
+}
+
+function collectScrapObj(obj) {
+  const w = scrapObjWeight(obj);
+  if (bucketSlots() + w > stat('slots')) return false;
+  state.bucket.push(makeBucketItem(obj));
+  scene.remove(obj);
+  const idx = floorScrap.indexOf(obj);
+  if (idx !== -1) floorScrap.splice(idx, 1);
+  updateBucketModel();
+  return true;
+}
+
 function useBucket() {
-  const tg = lookTarget();
+  const tg = lookTarget(stat('vacuumPower') > 0 ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
   if (!tg) return;
   if (tg.kind === 'scrap') {
-    const w = CONFIG.scrap[tg.obj.userData.type].weight;
-    if (bucketSlots() + w > stat('slots')) { blip(140, 0.15); return; }
-    state.bucket.push(tg.obj.userData.type);
-    scene.remove(tg.obj);
-    floorScrap.splice(floorScrap.indexOf(tg.obj), 1);
+    if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
     blip(520);
   } else if (tg.kind === 'hopper' && state.bucket.length) {
-    state.queue.push(...state.bucket);
+    const idx = tg.shredderIndex || 0;
+    for (const item of state.bucket) enqueueScrap(item, idx);
     state.bucket.length = 0;
     blip(220, 0.2);
+    updateBucketModel();
   }
-  updateBucketModel();
 }
 
 // ---------- Update ----------
-const BEAMS = [...propColliders, { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 }, { x0: MACHINE.x - MACHINE.w / 2 - 0.5, x1: MACHINE.x + MACHINE.w / 2 + 0.5, z0: MACHINE.z - MACHINE.d / 2 - 0.5, z1: MACHINE.z + MACHINE.d / 2 + 0.5 }];
+const BEAMS = [
+  ...propColliders,
+  { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 },
+  { x0: MACHINE.x - MACHINE.w / 2 - 0.5, x1: MACHINE.x + MACHINE.w / 2 + 0.5, z0: MACHINE.z - MACHINE.d / 2 - 0.5, z1: MACHINE.z + MACHINE.d / 2 + 0.5 },
+];
+const MACHINE2_COL = { x0: MACHINE2.x - MACHINE2.w / 2 - 0.5, x1: MACHINE2.x + MACHINE2.w / 2 + 0.5, z0: MACHINE2.z - MACHINE2.d / 2 - 0.5, z1: -3.6 };
+
 function blocked(x, z) {
   const cab = state.elevOpen && Math.abs(z) < EL.w / 2 - 0.4 && x < -ROOM.x + 0.5 && x > -ROOM.x - 2.8;
   if (cab) return false;
   if (x < -ROOM.x + 0.5 || x > ROOM.x - 0.5 || z < -ROOM.z + 0.5 || z > ROOM.z - 0.5) return true;
+  if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
+
+const tmpCamDir = new THREE.Vector3();
+const tmpToObj = new THREE.Vector3();
+const tmpNozzle = new THREE.Vector3();
 
 function tick(dt) {
   if (state.phase === 'tree') return;
@@ -550,58 +874,305 @@ function tick(dt) {
   state.gateOpen += (gateTarget - state.gateOpen) * Math.min(1, dt * 3);
   door.position.y = GATE.h / 2 + state.gateOpen * (GATE.h - 0.1);
 
-  // Schrott fällt
+  // Schrott fällt & Glitzern für Shiny/Bitcoin
   for (const g of floorScrap) {
-    if (!g.userData.falling) continue;
-    g.userData.vy -= CONFIG.delivery.gravity * dt;
-    g.position.y += g.userData.vy * dt;
-    g.position.z += g.userData.vz * dt;
-    g.position.x = Math.max(-ROOM.x + 1, Math.min(ROOM.x - 1, g.position.x));
-    g.position.z = Math.min(g.position.z, ROOM.z - 1);
-    if (g.position.y <= g.userData.half) {
-      g.position.y = g.userData.half;
-      g.userData.falling = false;
-      puffs.burst(g.position.x, 0.1, g.position.z, 4, 0.7, 0.9, 0x8a7358);
-      g.userData.vz = 0;
-      g.rotation.x = g.rotation.z = 0;
+    if (g.userData.falling) {
+      g.userData.vy -= CONFIG.delivery.gravity * dt;
+      g.position.y += g.userData.vy * dt;
+      g.position.z += g.userData.vz * dt;
+      g.position.x = Math.max(-ROOM.x + 1, Math.min(ROOM.x - 1, g.position.x));
+      g.position.z = Math.min(g.position.z, ROOM.z - 1);
+      if (g.position.y <= g.userData.half) {
+        g.position.y = g.userData.half;
+        g.userData.falling = false;
+        puffs.burst(g.position.x, 0.1, g.position.z, 4, 0.7, 0.9, 0x8a7358);
+        g.userData.vz = 0;
+        g.rotation.x = g.rotation.z = 0;
+      }
+    } else if ((g.userData.shiny || g.userData.bitcoin) && Math.random() < 0.04) {
+      sparks.emit(g.position.x + rand(-0.2, 0.2), g.position.y + 0.15, g.position.z + rand(-0.2, 0.2), 0, 0.9, 0, 0.45, 0xffd24a);
     }
   }
 
-  // Schredder
-  if (!state.current && state.queue.length) { state.current = state.queue.shift(); state.busy = stat('secondsPerPiece'); }
-  if (state.current) {
-    state.busy -= dt;
-    machineGroup.position.x = MACHINE.x + Math.sin(performance.now() * 0.05) * 0.015;
-    statusLight.material.emissive.setHex(0xff3300);
-    machineGlow.intensity = 14 + Math.sin(performance.now() * 0.03) * 4;
-    if (Math.random() < 0.7) sparks.burst(MACHINE.x, MACHINE.h + 0.6, MACHINE.z, 1, 2.4, 0.55, 0xffb347);
-    rollers[0].rotation.x += dt * 6; rollers[1].rotation.x -= dt * 6;
-    if (state.busy <= 0) {
-      const g = makeProduct(CONFIG.scrap[state.current].product);
-      g.position.set(BELT.x, 0.62, BELT.z0 + 0.6);
-      g.userData.value = Math.round(CONFIG.scrap[state.current].value * stat('valueMult'));
-      scene.add(g);
-      state.belt.push(g);
-      state.current = null;
+  // 1. Magnet-Handschuh
+  const magnetR = stat('magnetRadius');
+  if (canMove && magnetR > 0) {
+    const pullSpeed = Math.max(4.5, magnetR * 2.4);
+    for (const g of [...floorScrap]) {
+      if (g.userData.falling || g.userData.carriedByBot) continue;
+      const dx = player.x - g.position.x;
+      const dz = player.z - g.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= magnetR && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
+        if (dist < 0.85) {
+          if (collectScrapObj(g)) blip(560, 0.06, 0.09);
+        } else {
+          const step = Math.min(dist, pullSpeed * dt);
+          g.position.x += (dx / dist) * step;
+          g.position.z += (dz / dist) * step;
+          g.position.y += (0.85 - g.position.y) * Math.min(1, dt * 6);
+        }
+      }
     }
-  } else {
-    machineGroup.position.x = MACHINE.x;
-    machineGlow.intensity = 0;
-    statusLight.material.emissive.setHex(state.queue.length ? 0xff3300 : 0x113300);
   }
-  for (const g of [...state.belt]) {
-    g.position.z += 1.6 * dt;
-    if (g.position.z >= BELT.z1 - 0.2) {
-      state.money += g.userData.value;
-      popup(g.position, '+$' + g.userData.value);
-      blip(880, 0.1, 0.1);
-      sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
-      scene.remove(g);
-      state.belt.splice(state.belt.indexOf(g), 1);
+
+  // 2. Sauger-Kanone (gedrückter Linksklick)
+  const vacPow = stat('vacuumPower');
+  vacuumModel.position.z += (-0.72 - vacuumModel.position.z) * Math.min(1, dt * 14);
+  if (canMove && vacPow > 0 && mouseDown) {
+    const vacRange = stat('reach') + vacPow * 3;
+    camera.updateMatrixWorld();
+    nozzleTip.getWorldPosition(tmpNozzle);
+    camera.getWorldDirection(tmpCamDir);
+    const tgVac = lookTarget(vacRange);
+    if (tgVac && tgVac.kind === 'hopper' && state.bucket.length > 0) {
+      vacFireTimer -= dt;
+      if (vacFireTimer <= 0) {
+        vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
+        const item = state.bucket.pop();
+        enqueueScrap(item, tgVac.shredderIndex || 0);
+        updateBucketModel();
+        vacuumModel.position.z = -0.66;
+        blip(340, 0.05, 0.08);
+        const sh = shredders[tgVac.shredderIndex || 0];
+        const vx = (sh.x - tmpNozzle.x) * 3.5;
+        const vy = (sh.h + 0.5 - tmpNozzle.y) * 3.5;
+        const vz = (sh.z - tmpNozzle.z) * 3.5;
+        for (let k = 0; k < 4; k++) {
+          vacParticles.emit(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, vx + rand(-0.6, 0.6), vy + rand(-0.6, 0.6), vz + rand(-0.6, 0.6), 0.32, 0x28d7ff);
+        }
+      }
+    } else {
+      if (Math.random() < 0.75) {
+        const sx = tmpNozzle.x + tmpCamDir.x * 2.2 + rand(-0.4, 0.4);
+        const sy = tmpNozzle.y + tmpCamDir.y * 2.2 + rand(-0.3, 0.3);
+        const sz = tmpNozzle.z + tmpCamDir.z * 2.2 + rand(-0.4, 0.4);
+        vacParticles.emit(sx, sy, sz, (tmpNozzle.x - sx) * 4, (tmpNozzle.y - sy) * 4, (tmpNozzle.z - sz) * 4, 0.25, 0x28d7ff);
+      }
+      const pull = (9 + vacPow * 4) * dt;
+      for (const g of [...floorScrap]) {
+        if (g.userData.falling || g.userData.carriedByBot) continue;
+        tmpToObj.subVectors(g.position, camera.position);
+        const dist = tmpToObj.length();
+        if (dist > vacRange) continue;
+        const dot = dist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(dist)) : 1;
+        if (dot > 0.72 || dist < 1.6) {
+          if (bucketSlots() + scrapObjWeight(g) > stat('slots')) continue;
+          if (dist < 1.15) {
+            if (collectScrapObj(g)) {
+              blip(620, 0.05, 0.08);
+              vacParticles.emit(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, rand(-1, 1), rand(-1, 1), rand(-1, 1), 0.22, 0x28d7ff);
+            }
+          } else {
+            const dirX = tmpNozzle.x - g.position.x;
+            const dirY = tmpNozzle.y - g.position.y;
+            const dirZ = tmpNozzle.z - g.position.z;
+            const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+            g.position.x += (dirX / dLen) * pull;
+            g.position.y += (dirY / dLen) * pull;
+            g.position.z += (dirZ / dLen) * pull;
+            if (Math.random() < 0.35) {
+              vacParticles.emit(g.position.x, g.position.y + 0.1, g.position.z, (dirX / dLen) * 6, (dirY / dLen) * 6, (dirZ / dLen) * 6, 0.25, 0x28d7ff);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 5. Boden-Förderband in der Halle
+  const convSpeed = stat('conveyorSpeed');
+  if (convSpeed > 0) {
+    hallBeltTex.offset.y -= convSpeed * dt * 0.65;
+    const len2 = hallBeltDx * hallBeltDx + hallBeltDz * hallBeltDz;
+    const ux = hallBeltDx / hallBeltLen, uz = hallBeltDz / hallBeltLen;
+    const moveSpd = convSpeed * 1.8;
+    for (const g of [...floorScrap]) {
+      if (g.userData.falling || g.userData.carriedByBot) continue;
+      const t = Math.max(0, Math.min(1, ((g.position.x - HALL_CONVEYOR.x0) * hallBeltDx + (g.position.z - HALL_CONVEYOR.z0) * hallBeltDz) / len2));
+      const cx = HALL_CONVEYOR.x0 + t * hallBeltDx;
+      const cz = HALL_CONVEYOR.z0 + t * hallBeltDz;
+      const perp = Math.hypot(g.position.x - cx, g.position.z - cz);
+      if (perp < 1.3) {
+        g.position.x += (cx - g.position.x) * Math.min(1, dt * 4) + ux * moveSpd * dt;
+        g.position.z += (cz - g.position.z) * Math.min(1, dt * 4) + uz * moveSpd * dt;
+        g.position.y = Math.max(g.userData.half, 0.14 + g.userData.half);
+        if (t >= 0.96) {
+          enqueueScrap(makeBucketItem(g), 0);
+          scene.remove(g);
+          const idx = floorScrap.indexOf(g);
+          if (idx !== -1) floorScrap.splice(idx, 1);
+          sparks.burst(shredders[0].x - 1.1, shredders[0].h + 0.5, shredders[0].z, 4, 1.8, 0.45, 0xf5c518);
+          blip(260, 0.05, 0.05);
+        }
+      }
+    }
+  }
+
+  // 6. Sammel-Bots
+  const activeBots = Math.max(0, Math.round(stat('botCount')));
+  const botSpeed = 3.6;
+  for (let i = 0; i < activeBots && i < bots.length; i++) {
+    const bot = bots[i];
+    if (!bot.mesh.visible) continue;
+    if (canMove) {
+      if (bot.mode === 'toShredder' && bot.carrying) {
+        const useSecond = stat('shredderCount') >= 2 && (state.queue2.length + (state.current2 ? 1 : 0)) < (state.queue.length + (state.current ? 1 : 0));
+        const targetIdx = useSecond ? 1 : 0;
+        const sh = shredders[targetIdx];
+        const tx = sh.x - 1.9, tz = sh.z;
+        const dx = tx - bot.x, dz = tz - bot.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.85) {
+          enqueueScrap(bot.carrying, targetIdx);
+          if (bot.carriedMesh) { bot.mesh.remove(bot.carriedMesh); bot.carriedMesh = null; }
+          bot.carrying = null;
+          bot.mode = 'idle';
+          bot.ledMat.emissive.setHex(0x22ff66);
+          sparks.burst(sh.x, sh.h + 0.5, sh.z, 5, 1.8, 0.45, 0x5fd16a);
+          blip(300, 0.06, 0.06);
+        } else {
+          const step = Math.min(dist, botSpeed * dt);
+          bot.x += (dx / dist) * step;
+          bot.z += (dz / dist) * step;
+          bot.mesh.rotation.y = Math.atan2(dx, dz);
+        }
+      } else {
+        if (!bot.targetObj || !floorScrap.includes(bot.targetObj) || bot.targetObj.userData.falling || bot.targetObj.userData.carriedByBot) {
+          bot.targetObj = null;
+          let best = null, bestD = Infinity;
+          for (const g of floorScrap) {
+            if (g.userData.falling || g.userData.carriedByBot) continue;
+            const targetedByOther = bots.some((other, oi) => oi !== i && oi < activeBots && other.targetObj === g);
+            const d = Math.hypot(g.position.x - bot.x, g.position.z - bot.z) + (targetedByOther ? 20 : 0);
+            if (d < bestD) { bestD = d; best = g; }
+          }
+          bot.targetObj = best;
+          bot.mode = best ? 'toScrap' : 'idle';
+        }
+        if (bot.targetObj) {
+          bot.ledMat.emissive.setHex(0x28d7ff);
+          const dx = bot.targetObj.position.x - bot.x;
+          const dz = bot.targetObj.position.z - bot.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.75) {
+            const g = bot.targetObj;
+            bot.carrying = makeBucketItem(g);
+            const idx = floorScrap.indexOf(g);
+            if (idx !== -1) floorScrap.splice(idx, 1);
+            scene.remove(g);
+            g.userData.carriedByBot = true;
+            g.position.set(0, 0.54, 0);
+            g.rotation.set(0, 0, 0);
+            bot.mesh.add(g);
+            bot.carriedMesh = g;
+            bot.targetObj = null;
+            bot.mode = 'toShredder';
+            bot.ledMat.emissive.setHex(0xffb02e);
+          } else {
+            const step = Math.min(dist, botSpeed * dt);
+            bot.x += (dx / dist) * step;
+            bot.z += (dz / dist) * step;
+            bot.mesh.rotation.y = Math.atan2(dx, dz);
+          }
+        } else {
+          bot.ledMat.emissive.setHex(0x22ff66);
+          const dx = bot.homeX - bot.x, dz = bot.homeZ - bot.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.2) {
+            const step = Math.min(dist, botSpeed * 0.7 * dt);
+            bot.x += (dx / dist) * step;
+            bot.z += (dz / dist) * step;
+            bot.mesh.rotation.y = Math.atan2(dx, dz);
+          }
+        }
+      }
+    }
+    bot.mesh.position.set(bot.x, 0, bot.z);
+  }
+
+  // Kombo-Timer
+  if (state.comboTimer > 0) {
+    state.comboTimer -= dt;
+    if (state.comboTimer <= 0) {
+      state.combo = 0;
+      state.comboTimer = 0;
+    }
+  }
+
+  // 7. Schredder (1 oder 2 parallel) + Crit + Ausgabeband
+  const activeShredders = stat('shredderCount') >= 2 ? 2 : 1;
+  for (let si = 0; si < activeShredders; si++) {
+    const sh = shredders[si];
+    const slot = shredderSlots[si];
+    const ownQ = state[slot.qKey];
+    const otherQ = si === 0 ? state.queue2 : state.queue;
+    if (!state[slot.cKey]) {
+      if (ownQ.length) {
+        state[slot.cKey] = ownQ.shift();
+        state[slot.bKey] = stat('secondsPerPiece');
+      } else if (activeShredders >= 2 && otherQ.length) {
+        state[slot.cKey] = otherQ.shift();
+        state[slot.bKey] = stat('secondsPerPiece');
+      }
+    }
+    if (state[slot.cKey]) {
+      state[slot.bKey] -= dt;
+      sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015;
+      sh.statusLight.material.emissive.setHex(0xff3300);
+      sh.machineGlow.intensity = 14 + Math.sin(performance.now() * 0.03 + si) * 4;
+      if (Math.random() < 0.7) sparks.burst(sh.x, sh.h + 0.6, sh.z, 1, 2.4, 0.55, 0xffb347);
+      sh.rollers[0].rotation.x += dt * 6; sh.rollers[1].rotation.x -= dt * 6;
+      if (state[slot.bKey] <= 0) {
+        const item = state[slot.cKey];
+        let val = Math.round(itemBaseValue(item) * stat('valueMult'));
+        let isCrit = false;
+        if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
+          val *= 2;
+          isCrit = true;
+        }
+        if (state.combo > 0 && stat('comboBonus') > 0) state.comboTimer = Math.max(state.comboTimer, 5.0);
+        const g = makeProduct(itemProduct(item), { crit: isCrit, shiny: !!(item && item.shiny), bitcoin: !!(item && item.bitcoin) });
+        g.position.set(sh.x, 0.62, sh.beltZ0 + 0.5);
+        g.userData.value = val;
+        g.userData.crit = isCrit;
+        g.userData.bitcoin = !!(item && item.bitcoin);
+        scene.add(g);
+        state[slot.beltKey].push(g);
+        state[slot.cKey] = null;
+        if (isCrit) {
+          popup(new THREE.Vector3(sh.x, sh.h + 1.1, sh.z), 'CRIT x2!', { color: '#ffd24a' });
+          sparks.burst(sh.x, sh.h + 0.7, sh.z, 14, 3.0, 0.7, 0xffd24a);
+          blip(740, 0.12, 0.12);
+        }
+      }
+    } else {
+      sh.machineGroup.position.x = sh.x;
+      sh.machineGlow.intensity = 0;
+      sh.statusLight.material.emissive.setHex(ownQ.length ? 0xff3300 : 0x113300);
+    }
+
+    for (const g of [...state[slot.beltKey]]) {
+      g.position.z += 1.6 * dt;
+      if (g.position.z >= sh.beltZ1 - 0.2) {
+        let payout = g.userData.value || 0;
+        if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
+          payout = Math.round(payout * (1 + state.combo * stat('comboBonus')));
+          state.comboTimer = 5.0;
+        }
+        state.money += payout;
+        const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
+        popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
+        blip(g.userData.crit ? 1040 : 880, 0.1, 0.1);
+        sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
+        scene.remove(g);
+        state[slot.beltKey].splice(state[slot.beltKey].indexOf(g), 1);
+      }
     }
   }
 
   shaft.material.opacity = 0.14 * state.gateOpen;
+  vacParticles.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
 
   // Aufzug: Türen, Lampe, Einsteigen, Fahrt
@@ -620,38 +1191,57 @@ function tick(dt) {
 
   // HUD
   $('money').textContent = '$' + state.money.toLocaleString('de-DE');
+  if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
+    $('combo').hidden = false;
+    $('combo').textContent = 'KOMBO x' + state.combo + ' (+' + Math.round(state.combo * stat('comboBonus') * 100) + '%)';
+  } else {
+    $('combo').hidden = true;
+  }
   $('clock').textContent = fmtClock(stat('dayLength') - state.time);
   $('day').firstChild.textContent = 'Tag ' + state.day;
   const slots = bucketSlots();
   $('bcount').textContent = slots + '/' + stat('slots');
-  $('barfill').style.width = (slots / stat('slots')) * 100 + '%';
-  const tg = lookTarget();
-  $('hint').textContent = !tg ? (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : '') : tg.kind === 'scrap' ? 'Klick: Schrott aufnehmen' : state.bucket.length ? 'Klick: Eimer in den Schredder kippen' : 'Schredder – erst Schrott im Eimer sammeln';
+  $('barfill').style.width = (slots / Math.max(1, stat('slots'))) * 100 + '%';
+  const hasVac = stat('vacuumPower') > 0;
+  const tg = lookTarget(hasVac ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
+  $('hint').textContent = !tg
+    ? (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : '')
+    : tg.kind === 'scrap'
+      ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
+      : state.bucket.length
+        ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
+        : 'Schredder – erst Schrott sammeln';
 }
 
 // ---------- Skilltree und nächster Tag ----------
 let autoNext = 0;
 function settlePending() {
-  // Alles, was noch im Schredder oder auf dem Band ist, wird sofort ausgezahlt (nichts geht verloren).
-  const v = (t) => Math.round(CONFIG.scrap[t].value * stat('valueMult'));
+  // Alles, was noch in den Schreddern oder auf den Bändern ist, wird sofort ausgezahlt (nichts geht verloren).
+  const v = (item) => Math.round(itemBaseValue(item) * stat('valueMult'));
   let sum = 0;
-  for (const t of state.queue) sum += v(t);
+  for (const item of state.queue) sum += v(item);
+  for (const item of state.queue2) sum += v(item);
   if (state.current) sum += v(state.current);
-  for (const g of state.belt) sum += g.userData.value;
+  if (state.current2) sum += v(state.current2);
+  for (const g of state.belt) sum += g.userData.value || 0;
+  for (const g of state.belt2) sum += g.userData.value || 0;
   state.money += sum;
   return sum;
 }
 function openTree() {
   if (state.phase !== 'riding') return;
   state.phase = 'tree';
+  mouseDown = false;
   settlePending();
+  const rate = stat('interestRate');
+  if (rate > 0) state.money += Math.round(state.money * rate);
   const dayDone = progress.day;
   progress.day += 1;               // Tag zählt sofort als geschafft, damit ein Neuladen im Baum keine Punkte doppelt gibt
   progress.money = state.money;
   const earned = state.money - state.dayStartMoney;
   const gained = CONFIG.tree.pointsPerDay + Math.floor(earned / CONFIG.tree.moneyPerPoint);
   progress.points += gained;
-  save();
+  safeSave();
   document.exitPointerLock?.();
   $('fade').style.opacity = 0;
   showTree({ earned, gained, dayDone }, {
@@ -666,15 +1256,26 @@ function nextDay() {
   if (state.phase !== 'tree') return;
   clearTimeout(autoNext);
   hideTree();
-  for (const g of [...floorScrap, ...state.belt]) scene.remove(g);
-  floorScrap.length = 0; state.belt.length = 0; state.queue.length = 0; state.bucket.length = 0; state.current = null;
-  updateBucketModel();
+  for (const g of [...floorScrap, ...state.belt, ...state.belt2]) scene.remove(g);
+  floorScrap.length = 0;
+  state.belt.length = 0; state.queue.length = 0; state.current = null; state.busy = 0;
+  state.belt2.length = 0; state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
+  state.bucket.length = 0;
+  state.combo = 0; state.comboTimer = 0;
+  for (const bot of bots) {
+    if (bot.carriedMesh) { bot.mesh.remove(bot.carriedMesh); bot.carriedMesh = null; }
+    bot.carrying = null; bot.targetObj = null; bot.mode = 'idle';
+    bot.x = bot.homeX; bot.z = bot.homeZ;
+    bot.mesh.position.set(bot.x, 0, bot.z);
+    bot.ledMat.emissive.setHex(0x22ff66);
+  }
+  syncFactoryUpgrades();
   state.day = progress.day;
   Object.assign(player, { x: 0, z: 10, yaw: 0, pitch: 0 });
   Object.assign(state, { gateTimer: 0, announceLeft: 0, elevOpen: false, elevDoor: 0, phase: 'day', dayStartMoney: state.money });
   siren.intensity = 0;
   startDay();
-  save();
+  safeSave();
   banner('Tag ' + state.day + ' beginnt', 3);
   try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
   setTimeout(() => { if (!document.pointerLockElement && state.phase === 'day') $('overlay').style.display = 'flex'; }, 400);
@@ -696,7 +1297,7 @@ requestAnimationFrame(frame);
 
 // Für automatische Tests: Schleife anhalten und von Hand steppen.
 window.__game = {
-  state, player, keys, floorScrap, CONFIG, progress, nextDay,
+  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, bots, renderer,
   manual(v = true) { manual = v; },
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderer.render(scene, camera); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
@@ -704,9 +1305,18 @@ window.__game = {
   lookTarget,
 };
 
-if (new URLSearchParams(location.search).get('tree') === '1') {
+if (params.get('tree') === '1') {
   $('overlay').style.display = 'none';
   state.phase = 'tree';
   progress.points = Math.max(progress.points, 12);
   showTree({ earned: 420, gained: 4, dayDone: progress.day }, { onNext: nextDay });
+} else if (isDemo) {
+  $('overlay').style.display = 'none';
+  for (const id of ['b5', 'b7', 'g5', 'g8', 'r7', 'y2', 'y3', 'y7']) {
+    progress.levels[id] = Math.max(progress.levels[id] || 0, 1);
+    progress.owned.add(id);
+  }
+  syncFactoryUpgrades();
+  state.gateTimer = CONFIG.day.gateOpenSec;
+  spawnDelivery();
 }
