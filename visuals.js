@@ -16,6 +16,62 @@ function tex(c, repeat = true) {
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+function dataTex(c, repeat = true) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 4;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+function makeSeededRand(seed = 1337) {
+  let s = seed >>> 0;
+  return (a = 0, b = 1) => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return a + (s / 0x100000000) * (b - a);
+  };
+}
+
+/** Konvertiert ein Graustufen-Höhen-Canvas per nahtlosem Sobel-Filter in eine OpenGL-Normal-Map. */
+function heightToNormalCanvas(heightCanvas, strength = 2.2) {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const src = heightCanvas.getContext('2d').getImageData(0, 0, w, h).data;
+  const [out, og] = canvas(w, h);
+  const dstImg = og.createImageData(w, h);
+  const dst = dstImg.data;
+  const str = Number.isFinite(strength) ? strength : 2.2;
+  const sample = (x, y) => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t  = sample(x,     y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l  = sample(x - 1, y);
+      const r  = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b  = sample(x,     y + 1);
+      const br = sample(x + 1, y + 1);
+      const dx = (tr + 2 * r + br) - (tl + 2 * l + bl);
+      const dy = (bl + 2 * b + br) - (tl + 2 * t + tr);
+      const nx = -dx * str;
+      const ny = dy * str;
+      const nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      const idx = (y * w + x) * 4;
+      dst[idx]     = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  og.putImageData(dstImg, 0, 0);
+  return out;
+}
 
 // ---------- Render-Look ----------
 export function setupLook(renderer, scene) {
@@ -41,18 +97,29 @@ export function setupLook(renderer, scene) {
 }
 
 // ---------- Texturen ----------
+// Gemeinsame deterministische Ölflecken, damit Color-, Normal- und Roughness-Map deckungsgleich sind.
+const CONCRETE_OIL_SPOTS = [
+  { x: 96,  y: 112, r: 58 },
+  { x: 382, y: 88,  r: 46 },
+  { x: 194, y: 318, r: 74 },
+  { x: 428, y: 376, r: 62 },
+  { x: 64,  y: 432, r: 44 },
+  { x: 312, y: 198, r: 52 },
+  { x: 246, y: 454, r: 38 },
+];
+
 export function concreteTexture() {
   const [c, g] = canvas(512, 512);
+  const r = makeSeededRand(4109);
   g.fillStyle = '#6d7680'; g.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 9000; i++) {
-    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${rand(0.02, 0.07)})`;
-    g.fillRect(rand(0, 512), rand(0, 512), rand(1, 4), rand(1, 4));
+    g.fillStyle = `rgba(${r(0, 1) < 0.5 ? '0,0,0' : '255,255,255'},${r(0.02, 0.07)})`;
+    g.fillRect(r(0, 512), r(0, 512), r(1, 4), r(1, 4));
   }
-  for (let i = 0; i < 7; i++) {                       // Ölflecken
-    const x = rand(0, 512), y = rand(0, 512), r = rand(30, 90);
-    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) { // Ölflecken
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
     gr.addColorStop(0, 'rgba(20,20,24,0.35)'); gr.addColorStop(1, 'rgba(20,20,24,0)');
-    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
   g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 4;
   g.strokeRect(0, 0, 512, 512);
@@ -60,6 +127,75 @@ export function concreteTexture() {
   g.lineWidth = 2; g.stroke();
   return tex(c);
 }
+
+let cachedConcreteNormal = null;
+/** Gecachte PBR-Normal-Map passend zum Beton-Kachelmuster in `concreteTexture()`. */
+export function concreteNormalTexture() {
+  if (cachedConcreteNormal) return cachedConcreteNormal;
+  const [hc, g] = canvas(512, 512);
+  const r = makeSeededRand(4109);
+  g.fillStyle = 'rgb(148,148,148)';
+  g.fillRect(0, 0, 512, 512);
+  // Feine Beton-Körnung & Poren
+  for (let i = 0; i < 9000; i++) {
+    const bright = r(0, 1) < 0.5 ? 116 : 178;
+    const alpha = r(0.08, 0.24);
+    g.fillStyle = `rgba(${bright},${bright},${bright},${alpha})`;
+    g.fillRect(r(0, 512), r(0, 512), r(1, 4), r(1, 4));
+  }
+  // Ölflecken glätten die Oberfläche leicht (wie dünner Ölfilm)
+  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) {
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, 'rgba(150,150,150,0.65)');
+    gr.addColorStop(1, 'rgba(150,150,150,0)');
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  // Vertiefte Dehnungsfugen mit leichter Fase
+  g.strokeStyle = 'rgba(92,92,92,0.85)'; g.lineWidth = 8;
+  g.strokeRect(0, 0, 512, 512);
+  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
+  g.lineWidth = 6; g.stroke();
+  g.strokeStyle = 'rgb(28,28,28)'; g.lineWidth = 4;
+  g.strokeRect(0, 0, 512, 512);
+  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
+  g.lineWidth = 2.5; g.stroke();
+
+  cachedConcreteNormal = dataTex(heightToNormalCanvas(hc, 2.0), true);
+  return cachedConcreteNormal;
+}
+
+let cachedConcreteRoughness = null;
+/** Gecachte PBR-Roughness-Map für den Betonboden (matte Platten, glänzende Ölflecken, staubige Fugen). */
+export function concreteRoughnessTexture() {
+  if (cachedConcreteRoughness) return cachedConcreteRoughness;
+  const [c, g] = canvas(512, 512);
+  const r = makeSeededRand(7723);
+  g.fillStyle = 'rgb(220,220,220)'; // ~0.86 matt
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 6000; i++) {
+    const v = Math.round(r(196, 238));
+    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    g.fillRect(r(0, 512), r(0, 512), r(2, 6), r(2, 6));
+  }
+  // Ölflecken sind deutlich glatter/glänzender (niedrige Roughness)
+  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) {
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, 'rgba(64,64,64,0.92)');
+    gr.addColorStop(0.55, 'rgba(92,92,92,0.68)');
+    gr.addColorStop(1, 'rgba(220,220,220,0)');
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  // Staubige, extra matte Fugen
+  g.strokeStyle = 'rgb(246,246,246)'; g.lineWidth = 5;
+  g.strokeRect(0, 0, 512, 512);
+  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
+  g.lineWidth = 3; g.stroke();
+
+  cachedConcreteRoughness = dataTex(c, true);
+  return cachedConcreteRoughness;
+}
+
+const PANEL_RIVETS = [[16, 16], [240, 16], [16, 240], [240, 240], [128, 16], [128, 240]];
 
 // Helle Blech-Paneele mit Nähten und Nieten; wird über die Materialfarbe eingefärbt.
 export function panelTexture() {
@@ -71,11 +207,138 @@ export function panelTexture() {
   }
   g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 5; g.strokeRect(0, 0, 256, 256);
   g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2; g.strokeRect(5, 5, 246, 246);
-  for (const [x, y] of [[16, 16], [240, 16], [16, 240], [240, 240], [128, 16], [128, 240]]) {
+  for (const [x, y] of PANEL_RIVETS) {
     g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.arc(x + 1, y + 1, 5, 0, 7); g.fill();
     g.fillStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill();
   }
   return tex(c);
+}
+
+let cachedPanelNormal = null;
+/** Gecachte PBR-Normal-Map passend zu `panelTexture()` (Blech-Nähte, Fase und gewölbte Nieten). */
+export function panelNormalTexture() {
+  if (cachedPanelNormal) return cachedPanelNormal;
+  const [hc, g] = canvas(256, 256);
+  const r = makeSeededRand(9127);
+  g.fillStyle = 'rgb(142,142,142)';
+  g.fillRect(0, 0, 256, 256);
+  // Dezente gebürstete Blech-Struktur
+  for (let i = 0; i < 1600; i++) {
+    const v = r(0, 1) < 0.5 ? 132 : 152;
+    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    g.fillRect(r(0, 256), r(0, 256), r(1, 2.5), r(3, 11));
+  }
+  // Tief eingeschnittene Paneel-Naht + leicht angehobene Innenkante
+  g.strokeStyle = 'rgb(176,176,176)'; g.lineWidth = 4; g.strokeRect(6, 6, 244, 244);
+  g.strokeStyle = 'rgb(88,88,88)'; g.lineWidth = 8; g.strokeRect(0, 0, 256, 256);
+  g.strokeStyle = 'rgb(20,20,20)'; g.lineWidth = 4; g.strokeRect(0, 0, 256, 256);
+  // Gewölbte Nieten-Kuppeln an den exakten Positionen von panelTexture()
+  for (const [x, y] of PANEL_RIVETS) {
+    g.fillStyle = 'rgb(98,98,98)';
+    g.beginPath(); g.arc(x, y, 6.2, 0, Math.PI * 2); g.fill();
+    const gr = g.createRadialGradient(x, y, 0.5, x, y, 5.2);
+    gr.addColorStop(0, 'rgb(252,252,252)');
+    gr.addColorStop(0.65, 'rgb(206,206,206)');
+    gr.addColorStop(1, 'rgb(142,142,142)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, 5.2, 0, Math.PI * 2); g.fill();
+  }
+  cachedPanelNormal = dataTex(heightToNormalCanvas(hc, 2.4), true);
+  return cachedPanelNormal;
+}
+
+// ---------- Stilisierter Rim-Light- & Outline-Helfer ----------
+/**
+ * Ergänzt ein leichtgewichtiges Fresnel-Rim-Light per `onBeforeCompile` auf `MeshStandardMaterial`
+ * (nutzt gemeinsame Uniforms + `customProgramCacheKey` für sauberes Shader-Caching).
+ */
+export function applyStylizedRim(material, { color = 0xfff2cc, strength = 0.28, power = 2.6 } = {}) {
+  if (!material || !material.isMaterial) return material;
+  const col = color?.isColor ? color.clone() : new THREE.Color(color ?? 0xfff2cc);
+  const str = Number.isFinite(strength) ? strength : 0.28;
+  const pow = Number.isFinite(power) && power > 0 ? power : 2.6;
+
+  // Bei erneutem Aufruf nur Uniform-Werte aktualisieren, ohne onBeforeCompile doppelt zu wickeln
+  if (material.userData?.stylizedRim) {
+    const u = material.userData.stylizedRim;
+    u.uRimColor.value.copy(col);
+    u.uRimStrength.value = str;
+    u.uRimPower.value = pow;
+    return material;
+  }
+
+  const uniforms = {
+    uRimColor: { value: col },
+    uRimStrength: { value: str },
+    uRimPower: { value: pow },
+  };
+  material.userData = material.userData || {};
+  material.userData.stylizedRim = uniforms;
+
+  const prevCompile = typeof material.onBeforeCompile === 'function'
+    ? material.onBeforeCompile.bind(material)
+    : null;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile(shader, renderer);
+    shader.uniforms.uRimColor = uniforms.uRimColor;
+    shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.uniforms.uRimPower = uniforms.uRimPower;
+    if (!shader.fragmentShader.includes('uRimStrength')) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uRimPower;\n'
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          'float rimNdotV = clamp( dot( normalize( normal ), normalize( vViewPosition ) ), 0.0, 1.0 );\n' +
+          'float rimFactor = pow( 1.0 - rimNdotV, uRimPower ) * uRimStrength;\n' +
+          'outgoingLight += uRimColor * rimFactor;\n' +
+          '#include <opaque_fragment>'
+        );
+    }
+  };
+
+  const prevCacheKey = typeof material.customProgramCacheKey === 'function'
+    ? material.customProgramCacheKey.bind(material)
+    : null;
+  material.customProgramCacheKey = () => (prevCacheKey ? `${prevCacheKey()}_stylizedRim_v1` : 'stylizedRim_v1');
+  material.needsUpdate = true;
+  return material;
+}
+
+const outlineMatCache = new Map();
+/**
+ * Hängt eine dünne `THREE.BackSide`-Kontur an ein (glattes/gebeveltes) Mesh.
+ * Materialien werden pro Farbe gecacht; Raycasting & Schattenwurf bleiben deaktiviert.
+ */
+export function addCartoonOutline(mesh, { thickness = 1.045, color = 0x16181c } = {}) {
+  if (!mesh || !mesh.geometry) return null;
+  const scale = Number.isFinite(thickness) && thickness > 1 ? thickness : 1.045;
+  const hex = color?.isColor ? color.getHex() : (Number.isFinite(color) ? color : 0x16181c);
+  let mat = outlineMatCache.get(hex);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      color: hex,
+      side: THREE.BackSide,
+      depthWrite: true,
+    });
+    outlineMatCache.set(hex, mat);
+  }
+  let outline = mesh.children.find((c) => c.name === 'cartoonOutline');
+  if (outline) {
+    outline.material = mat;
+    outline.scale.setScalar(scale);
+    return outline;
+  }
+  outline = new THREE.Mesh(mesh.geometry, mat);
+  outline.name = 'cartoonOutline';
+  outline.scale.setScalar(scale);
+  outline.castShadow = false;
+  outline.receiveShadow = false;
+  outline.raycast = () => {};
+  mesh.add(outline);
+  return outline;
 }
 
 function crateTexture() {
@@ -136,6 +399,51 @@ function zoneDecal() {
   g.strokeStyle = '#f5c518'; g.lineWidth = 14; g.setLineDash([36, 20]);
   g.strokeRect(10, 10, 236, 236);
   return tex(c, false);
+}
+
+let cachedFloorRouteTex = null;
+function floorRouteLabelTexture() {
+  if (cachedFloorRouteTex) return cachedFloorRouteTex;
+  const [c, g] = canvas(512, 128);
+  g.clearRect(0, 0, 512, 128);
+  // Dezenter gestrichelter Industriestreifen oben & unten
+  g.fillStyle = 'rgba(245, 197, 24, 0.78)';
+  g.fillRect(18, 12, 476, 8);
+  g.fillRect(18, 108, 476, 8);
+  // Schablonen-Text "LIEFERZONE → SCHREDDER"
+  g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(20, 22, 26, 0.42)';
+  g.fillText('LIEFERZONE  →  SCHREDDER', 258, 67);
+  g.fillStyle = 'rgba(245, 197, 24, 0.90)';
+  g.fillText('LIEFERZONE  →  SCHREDDER', 256, 65);
+  cachedFloorRouteTex = tex(c, false);
+  return cachedFloorRouteTex;
+}
+
+let cachedFloorChevronTex = null;
+function floorChevronTexture() {
+  if (cachedFloorChevronTex) return cachedFloorChevronTex;
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  // Doppelter gelber Boden-Pfeil (zeigt nach +X im Canvas)
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  for (const ox of [-22, 22]) {
+    g.strokeStyle = 'rgba(20, 22, 26, 0.35)';
+    g.lineWidth = 22;
+    g.beginPath();
+    g.moveTo(46 + ox, 24); g.lineTo(86 + ox, 64); g.lineTo(46 + ox, 104);
+    g.stroke();
+    g.strokeStyle = 'rgba(245, 197, 24, 0.88)';
+    g.lineWidth = 14;
+    g.beginPath();
+    g.moveTo(46 + ox, 24); g.lineTo(86 + ox, 64); g.lineTo(46 + ox, 104);
+    g.stroke();
+  }
+  cachedFloorChevronTex = tex(c, false);
+  return cachedFloorChevronTex;
 }
 
 // ---------- Phase-1 Optik-Helfer (geteilte Texturen/Geometrien, niedrige Draw-Calls) ----------
@@ -515,6 +823,73 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     g.fillStyle = '#fff'; g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
     g.fillText('SCHREDDER!', w / 2, 430);
   });
+  // 4. Links-Süd (Westwand): Knalliges Sicherheits-Poster ("SAUGER NICHT INS GESICHT!")
+  addPoster(-ROOM.x + 0.04, 4.6, 7.6, Math.PI / 2, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#ff4d2e'); bg.addColorStop(0.6, '#c42416'); bg.addColorStop(1, '#1a1d24');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#ffe347'; g.fillRect(26, 40, w - 52, 62);
+    g.fillStyle = '#181b20'; g.font = '900 30px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('SICHERHEIT ZUERST', w / 2, 72);
+    // Großes gelbes Warndreieck mit Sauger-Düse
+    g.fillStyle = '#ffe347';
+    g.strokeStyle = '#181b20'; g.lineWidth = 10; g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(w / 2, 128); g.lineTo(w / 2 + 108, 314); g.lineTo(w / 2 - 108, 314);
+    g.closePath(); g.fill(); g.stroke();
+    // Stilisierte Sauger-Düse + Wirbel im Dreieck
+    g.fillStyle = '#181b20';
+    g.fillRect(w / 2 - 48, 224, 58, 32);
+    g.beginPath();
+    g.moveTo(w / 2 + 10, 214); g.lineTo(w / 2 + 48, 204); g.lineTo(w / 2 + 48, 276); g.lineTo(w / 2 + 10, 266);
+    g.closePath(); g.fill();
+    g.strokeStyle = '#c42416'; g.lineWidth = 6;
+    for (const dy of [-18, 0, 18]) {
+      g.beginPath(); g.moveTo(w / 2 + 56, 240 + dy); g.lineTo(w / 2 + 78, 240 + dy * 1.35); g.stroke();
+    }
+    g.fillStyle = '#181b20'; g.fillRect(26, 350, w - 52, 114);
+    g.fillStyle = '#ffe347'; g.font = '900 30px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('SAUGER NICHT', w / 2, 386);
+    g.fillStyle = '#ffffff'; g.font = '900 34px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('INS GESICHT!', w / 2, 432);
+  });
+  // 5. Hinten-Ost (Südwand): Grün-goldenes Rekord-Jagd-Poster ("MEHR SCHROTT, MEHR $!")
+  addPoster(7.6, 4.5, ROOM.z - 0.04, Math.PI, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#1fa85c'); bg.addColorStop(0.6, '#0f5c35'); bg.addColorStop(1, '#141a20');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    // Strahlen-Hintergrund
+    g.fillStyle = 'rgba(255, 226, 92, 0.16)';
+    for (let i = 0; i < 10; i++) {
+      const a0 = (i * Math.PI * 2) / 10;
+      const a1 = a0 + Math.PI / 14;
+      g.beginPath();
+      g.moveTo(w / 2, 238);
+      g.lineTo(w / 2 + Math.cos(a0) * 240, 238 + Math.sin(a0) * 240);
+      g.lineTo(w / 2 + Math.cos(a1) * 240, 238 + Math.sin(a1) * 240);
+      g.closePath(); g.fill();
+    }
+    g.fillStyle = '#181b20'; g.fillRect(26, 40, w - 52, 62);
+    g.fillStyle = '#ffd24a'; g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('REKORD-JAGD', w / 2, 72);
+    // Aufsteigende Balken + Dollar-Medaille
+    g.fillStyle = '#7dff9a';
+    g.fillRect(68, 278, 42, 66);
+    g.fillRect(124, 242, 42, 102);
+    g.fillRect(180, 198, 42, 146);
+    g.fillStyle = '#ffd24a';
+    g.beginPath(); g.arc(274, 224, 58, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#181b20'; g.lineWidth = 7; g.stroke();
+    g.fillStyle = '#181b20'; g.font = '900 76px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('$', 274, 230);
+    g.fillStyle = '#181b20'; g.fillRect(26, 366, w - 52, 98);
+    g.fillStyle = '#ffffff'; g.font = '900 28px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('MEHR SCHROTT,', w / 2, 398);
+    g.fillStyle = '#ffd24a'; g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('MEHR $!', w / 2, 438);
+  });
 
   // Schilder
   const sign = (text, w, h, x, y, z, ry, bg, fg) => {
@@ -529,6 +904,207 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const zone = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), new THREE.MeshBasicMaterial({ map: zoneDecal(), transparent: true, depthWrite: false }));
   zone.rotation.x = -Math.PI / 2; zone.position.set(0, 0.015, -10.5);
   scene.add(zone);
+
+  // ---------- Boden-Pfeil-Decals & gestrichelte Wege-Markierungen (geteilte Textur/Geometrie) ----------
+  const routeYaw = Math.atan2(-5.4, 5.4); // zeigt diagonal von Lieferzone (0,-10.5) Richtung Schredder (8.5,-2)
+  const routeLabel = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 1.05),
+    new THREE.MeshBasicMaterial({
+      map: floorRouteLabelTexture(),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  routeLabel.rotation.order = 'YXZ';
+  routeLabel.rotation.set(-Math.PI / 2, routeYaw, 0);
+  routeLabel.position.set(3.2, 0.016, -6.9);
+  scene.add(routeLabel);
+
+  const floorDummy = new THREE.Object3D();
+  floorDummy.rotation.order = 'YXZ';
+
+  // Instanzierte Boden-Chevron-Pfeile (1 Draw-Call für alle Richtungs-Pfeile)
+  const chevronSpecs = [
+    { x: 1.5,  z: -8.6, yaw: routeYaw, s: 1.05 },
+    { x: 4.8,  z: -5.3, yaw: routeYaw, s: 1.05 },
+    { x: 6.1,  z: -3.6, yaw: Math.atan2(-1.6, 2.4), s: 1.05 },
+    { x: -7.8, z: -0.2, yaw: 0.08, s: 0.95 }, // Vom Aufzug Richtung Hallenmitte / Schredder
+    { x: -3.2, z: -0.7, yaw: 0.10, s: 0.95 },
+    { x: 1.6,  z: -1.3, yaw: 0.08, s: 0.95 },
+  ];
+  const chevronMat = new THREE.MeshBasicMaterial({
+    map: floorChevronTexture(),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const chevronMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 1.15), chevronMat, chevronSpecs.length);
+  chevronSpecs.forEach(({ x, z, yaw, s }, i) => {
+    floorDummy.position.set(x, 0.016, z);
+    floorDummy.rotation.set(-Math.PI / 2, yaw, 0);
+    floorDummy.scale.set(s, s, 1);
+    floorDummy.updateMatrix();
+    chevronMesh.setMatrixAt(i, floorDummy.matrix);
+  });
+  chevronMesh.instanceMatrix.needsUpdate = true;
+  chevronMesh.computeBoundingSphere();
+  scene.add(chevronMesh);
+
+  // Gestrichelte Wege-Markierungen auf dem Betonboden (1 Draw-Call für alle Striche)
+  const dashTransforms = [];
+  const pushDashedLine = (x0, z0, x1, z1, step = 1.35) => {
+    const dx = x1 - x0, dz = z1 - z0;
+    const dist = Math.hypot(dx, dz);
+    const count = Math.max(1, Math.floor(dist / step));
+    const yaw = Math.atan2(-dz, dx);
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5) / count;
+      dashTransforms.push({ x: x0 + dx * t, z: z0 + dz * t, yaw });
+    }
+  };
+  // Zwei parallele Leitlinien von der Lieferzone zum Schredder + Leitlinie vom Aufzug
+  pushDashedLine(2.6, -9.8, 6.9, -5.5, 1.35);
+  pushDashedLine(0.6, -7.8, 4.9, -3.5, 1.35);
+  pushDashedLine(-9.8, -1.4, 4.8, -2.6, 1.55);
+  pushDashedLine(-9.8, 1.2, 4.8, 0.0, 1.55);
+
+  const dashMat = new THREE.MeshBasicMaterial({
+    color: 0xf5c518,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const dashMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.11), dashMat, dashTransforms.length);
+  dashTransforms.forEach(({ x, z, yaw }, i) => {
+    floorDummy.position.set(x, 0.014, z);
+    floorDummy.rotation.set(-Math.PI / 2, yaw, 0);
+    floorDummy.scale.set(1, 1, 1);
+    floorDummy.updateMatrix();
+    dashMesh.setMatrixAt(i, floorDummy.matrix);
+  });
+  dashMesh.instanceMatrix.needsUpdate = true;
+  dashMesh.computeBoundingSphere();
+  scene.add(dashMesh);
+
+  // ---------- Wand-Kabelkanäle & Stromkästen mit grünen/orangen Status-LEDs (InstancedMesh) ----------
+  const instDummy = new THREE.Object3D();
+  const buildInstancedBoxes = (matRef, entries, castShadow = false) => {
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), matRef, entries.length);
+    im.castShadow = castShadow;
+    im.receiveShadow = true;
+    entries.forEach(({ x, y, z, sx, sy, sz, ry = 0 }, i) => {
+      instDummy.position.set(x, y, z);
+      instDummy.rotation.set(0, ry, 0);
+      instDummy.scale.set(sx, sy, sz);
+      instDummy.updateMatrix();
+      im.setMatrixAt(i, instDummy.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    scene.add(im);
+    return im;
+  };
+
+  const conduitMat = mat(0x282e38, 0.55, 0.55);
+  const powerBoxMat = mat(0x3a424d, 0.48, 0.52);
+  const powerStripeMat = mat(0xf5b818, 0.42, 0.25);
+  const greenLedMat = new THREE.MeshStandardMaterial({
+    color: 0x52ff7f,
+    emissive: 0x22e658,
+    emissiveIntensity: 1.9,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const orangeLedMat = new THREE.MeshStandardMaterial({
+    color: 0xffae3d,
+    emissive: 0xff7b00,
+    emissiveIntensity: 1.9,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  // 6 Wand-Stromkästen an freien Stellen unterhalb der Trennleiste (y = 1.55)
+  const powerBoxes = [
+    { x: ROOM.x - 0.14,  y: 1.52, z: -4.8, ry: -Math.PI / 2 }, // Ostwand bei Schredder
+    { x: ROOM.x - 0.14,  y: 1.52, z:  0.4, ry: -Math.PI / 2 }, // Ostwand bei Schmelzofen
+    { x: -ROOM.x + 0.14, y: 1.52, z: -4.6, ry:  Math.PI / 2 }, // Westwand nördlich Aufzug
+    { x: -ROOM.x + 0.14, y: 1.52, z:  4.4, ry:  Math.PI / 2 }, // Westwand südlich Aufzug
+    { x: 5.2,            y: 1.52, z: -ROOM.z + 0.14, ry: 0 },        // Nordwand rechts vom Tor
+    { x: 5.6,            y: 1.52, z:  ROOM.z - 0.14, ry: Math.PI },  // Südwand rechts
+  ];
+
+  // Horizontale Haupt-Kabelkanäle (y = 2.26, direkt über der weißen Trennleiste) + vertikale Abzweige
+  const conduits = [
+    { x: ROOM.x - 0.07,  y: 2.26, z: 0, sx: 0.10, sy: 0.12, sz: ROOM.z * 2 - 2.0 },
+    { x: -ROOM.x + 0.07, y: 2.26, z: -(EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
+    { x: -ROOM.x + 0.07, y: 2.26, z:  (EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
+    { x: 0, y: 2.26, z: ROOM.z - 0.07, sx: ROOM.x * 2 - 2.0, sy: 0.12, sz: 0.10 },
+    { x: (GATE.w / 2 + (ROOM.x - GATE.w / 2) / 2), y: 2.26, z: -ROOM.z + 0.07, sx: ROOM.x - GATE.w / 2 - 1.0, sy: 0.12, sz: 0.10 },
+  ];
+  const boxBodies = [];
+  const boxStripes = [];
+  const greenLeds = [];
+  const orangeLeds = [];
+
+  for (const pb of powerBoxes) {
+    const nx = Math.sin(pb.ry);
+    const nz = Math.cos(pb.ry);
+    const tx = Math.cos(pb.ry);
+    const tz = -Math.sin(pb.ry);
+    // Vertikaler Kabelkanal vom Hauptkanal (y=2.26) in den Stromkasten (y=1.92)
+    conduits.push({
+      x: pb.x - nx * 0.05,
+      y: 2.09,
+      z: pb.z - nz * 0.05,
+      sx: 0.09,
+      sy: 0.38,
+      sz: 0.09,
+      ry: pb.ry,
+    });
+    boxBodies.push({ x: pb.x, y: pb.y, z: pb.z, sx: 0.62, sy: 0.78, sz: 0.24, ry: pb.ry });
+    boxStripes.push({
+      x: pb.x + nx * 0.125,
+      y: pb.y - 0.26,
+      z: pb.z + nz * 0.125,
+      sx: 0.50,
+      sy: 0.09,
+      sz: 0.02,
+      ry: pb.ry,
+    });
+    // Zwei kleine grüne + eine orange Status-LED an der Kasten-Oberseite
+    for (const offset of [-0.16, -0.04]) {
+      greenLeds.push({
+        x: pb.x + nx * 0.13 + tx * offset,
+        y: pb.y + 0.24,
+        z: pb.z + nz * 0.13 + tz * offset,
+        sx: 0.055,
+        sy: 0.055,
+        sz: 0.025,
+        ry: pb.ry,
+      });
+    }
+    orangeLeds.push({
+      x: pb.x + nx * 0.13 + tx * 0.12,
+      y: pb.y + 0.24,
+      z: pb.z + nz * 0.13 + tz * 0.12,
+      sx: 0.055,
+      sy: 0.055,
+      sz: 0.025,
+      ry: pb.ry,
+    });
+  }
+
+  buildInstancedBoxes(conduitMat, conduits, false);
+  buildInstancedBoxes(powerBoxMat, boxBodies, true);
+  buildInstancedBoxes(powerStripeMat, boxStripes, false);
+  buildInstancedBoxes(greenLedMat, greenLeds, false);
+  buildInstancedBoxes(orangeLedMat, orangeLeds, false);
+
   return colliders;
 }
 

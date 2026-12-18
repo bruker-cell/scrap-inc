@@ -1,15 +1,21 @@
 // Schrottwerk – Meilenstein 2: Skilltree-Upgrades, Sauger, Magnet, Förderband, Bots, 2. Schredder, Shiny & Bitcoin.
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { EffectComposer } from './vendor/postprocessing/EffectComposer.js';
+import { RenderPass } from './vendor/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from './vendor/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from './vendor/postprocessing/OutputPass.js';
 import { CONFIG } from './config.js';
 import { progress, load, save, stat, levelOf } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
-  setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles,
+  setupLook, concreteTexture, concreteNormalTexture, concreteRoughnessTexture,
+  panelTexture, panelNormalTexture, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
   buildCraneRails, applyTierTheme,
 } from './visuals.js';
 
+const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const gltfLoader = new GLTFLoader();
 const heroTemplates = {};
 function loadHeroModel(url, onLoaded) {
@@ -22,6 +28,12 @@ function loadHeroModel(url, onLoaded) {
             if (ch.isMesh) {
               ch.castShadow = true;
               ch.receiveShadow = true;
+              const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+              for (const mat of mats) {
+                if (mat && mat.isMeshStandardMaterial) {
+                  applyStylizedRim(mat, RIM_OPTS);
+                }
+              }
             }
           });
           onLoaded(gltf);
@@ -83,18 +95,61 @@ setupLook(renderer, scene);
 Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 18, bottom: -18, near: 1, far: 40 });
 scene.add(sun);
 
+let composer = null;
+let bloomPass = null;
+try {
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.36,   // strength
+    0.50,   // radius
+    0.88    // threshold
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+} catch (err) {
+  composer = null;
+  bloomPass = null;
+}
+function renderFrame() {
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
+}
+
 const PANEL = panelTexture();
+const PANEL_NORMAL = panelNormalTexture();
+const PANEL_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
 function panelMap(w, h, d) {                    // Paneel-Textur passend zur Wandgröße kacheln
   const t = PANEL.clone();
   t.needsUpdate = true;
   t.repeat.set((w < d ? d : w) / 3, h / 3);
   return t;
 }
+function panelNormalMap(w, h, d) {
+  const t = PANEL_NORMAL.clone();
+  t.needsUpdate = true;
+  t.repeat.set((w < d ? d : w) / 3, h / 3);
+  return t;
+}
 function box(w, h, d, color, x, y, z, opts = {}) {
   const panel = opts.panel ?? (color === 0xf27d1a || color === 0x219653);   // Wandfarben bekommen Paneele
+  const matOpts = {
+    color,
+    roughness: 0.78,
+    metalness: opts.metal ?? 0.05,
+    emissive: opts.emissive ?? 0x000000,
+    map: panel ? panelMap(w, h, d) : null,
+  };
+  if (panel) {
+    matOpts.normalMap = panelNormalMap(w, h, d);
+    matOpts.normalScale = PANEL_NORMAL_SCALE;
+  }
   const m = new THREE.Mesh(
     new THREE.BoxGeometry(w, h, d),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: opts.metal ?? 0.05, emissive: opts.emissive ?? 0x000000, map: panel ? panelMap(w, h, d) : null })
+    new THREE.MeshStandardMaterial(matOpts)
   );
   m.position.set(x, y, z);
   m.castShadow = opts.noShadow ? false : true;
@@ -128,10 +183,25 @@ const EL = { w: 3.2, h: 3.4 };   // Aufzug in der Westwand
 const upperWallMats = [];
 const lowerWallMats = [];
 (function buildRoom() {
-  // Boden: Beton mit Flecken
+  // Boden: Beton mit Flecken + PBR Normal- & Roughness-Map
   const tex = concreteTexture();
   tex.repeat.set(ROOM.x / 2, ROOM.z / 2);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.x * 2, ROOM.z * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+  const floorNormal = concreteNormalTexture().clone();
+  floorNormal.needsUpdate = true;
+  floorNormal.repeat.set(ROOM.x / 2, ROOM.z / 2);
+  const floorRough = concreteRoughnessTexture().clone();
+  floorRough.needsUpdate = true;
+  floorRough.repeat.set(ROOM.x / 2, ROOM.z / 2);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.x * 2, ROOM.z * 2),
+    new THREE.MeshStandardMaterial({
+      map: tex,
+      normalMap: floorNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: floorRough,
+      roughness: 1.0,
+    })
+  );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
@@ -745,7 +815,10 @@ function pickScrapType() {
 const scrapMats = {};
 const shinyScrapMats = {};
 for (const t of scrapTypes) {
-  scrapMats[t] = new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.25 });
+  scrapMats[t] = applyStylizedRim(
+    new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.25 }),
+    RIM_OPTS
+  );
   shinyScrapMats[t] = new THREE.MeshStandardMaterial({ color: 0xffe070, emissive: 0xffb820, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.85 });
 }
 const scrapGeo = {
@@ -759,14 +832,14 @@ const scrapGeo = {
   pcbGold: new THREE.BoxGeometry(0.38, 0.066, 0.055),
   chip: new THREE.BoxGeometry(0.16, 0.055, 0.16),
 };
-const canMetalMat = new THREE.MeshStandardMaterial({ color: 0xd2dae2, roughness: 0.28, metalness: 0.8 });
+const canMetalMat = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xd2dae2, roughness: 0.28, metalness: 0.8 }), RIM_OPTS);
 const canLabelTextures = createCanLabelTextures();
 const canBandMats = canLabelTextures.map(
-  (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.36, metalness: 0.15 })
+  (map) => applyStylizedRim(new THREE.MeshStandardMaterial({ map, roughness: 0.36, metalness: 0.15 }), RIM_OPTS)
 );
-const motorCaseMat = new THREE.MeshStandardMaterial({ color: 0x3b4859, roughness: 0.45, metalness: 0.5 });
-const copperCoilMat = new THREE.MeshStandardMaterial({ color: 0xe86c1e, emissive: 0x3a1400, roughness: 0.28, metalness: 0.78 });
-const pcbMat = new THREE.MeshStandardMaterial({ color: 0x169443, roughness: 0.42, metalness: 0.18 });
+const motorCaseMat = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0x3b4859, roughness: 0.45, metalness: 0.5 }), RIM_OPTS);
+const copperCoilMat = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xe86c1e, emissive: 0x3a1400, roughness: 0.28, metalness: 0.78 }), RIM_OPTS);
+const pcbMat = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0x169443, roughness: 0.42, metalness: 0.18 }), RIM_OPTS);
 const chipGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.25, metalness: 0.85 });
 const chipCyanMat = new THREE.MeshStandardMaterial({ color: 0x28e4ff, emissive: 0x14b8e8, emissiveIntensity: 0.95, roughness: 0.2, metalness: 0.3 });
 const shinyChipMat = new THREE.MeshStandardMaterial({ color: 0xfff2a8, emissive: 0xffd24a, emissiveIntensity: 0.85, metalness: 0.85, roughness: 0.2 });
@@ -1417,6 +1490,8 @@ addEventListener('mousedown', (e) => {
 addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; });
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
+  if (composer) composer.setSize(innerWidth, innerHeight);
+  if (bloomPass) bloomPass.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   updateToolLayout();
@@ -1739,21 +1814,54 @@ function tick(dt) {
             }
           } else {
             g.userData.sucking = true;
-            if (!g.userData.suckCurve) g.userData.suckCurve = (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1.3);
+            if (!g.userData.suckDir) {
+              g.userData.suckDir = Math.random() < 0.5 ? -1 : 1;
+              g.userData.suckPhase = Math.random() * Math.PI * 2;
+              g.userData.suckSpin = rand(9.0, 13.5);
+            }
             const invD = 1 / (nozDist || 1);
-            // Leicht gekrümmte Einzugs-Bahn zur Düse + Verkleinern kurz vor Düse
-            const swirl = Math.min(1, nozDist / 2.2) * g.userData.suckCurve * 2.2;
-            const perpX = -dirZ * invD;
-            const perpZ = dirX * invD;
-            g.position.x += (dirX * invD * pull) + perpX * swirl * dt;
-            g.position.y += (dirY * invD * pull) + Math.sin(nozDist * 2.2) * 0.65 * dt;
-            g.position.z += (dirZ * invD * pull) + perpZ * swirl * dt;
-            g.rotation.x += dt * 8;
-            g.rotation.y += dt * 10;
+            const ux = dirX * invD;
+            const uy = dirY * invD;
+            const uz = dirZ * invD;
+            // Orthonormale Basis (t1, t2) senkrecht zur Saug-Achse für echten 3D-Spiralwirbel
+            const useAltUp = Math.abs(uy) > 0.92;
+            const rx = useAltUp ? 1 : 0, ry = useAltUp ? 0 : 1, rz = 0;
+            let t1x = ry * uz - rz * uy;
+            let t1y = rz * ux - rx * uz;
+            let t1z = rx * uy - ry * ux;
+            const t1Len = Math.hypot(t1x, t1y, t1z) || 1;
+            t1x /= t1Len; t1y /= t1Len; t1z /= t1Len;
+            const t2x = uy * t1z - uz * t1y;
+            const t2y = uz * t1x - ux * t1z;
+            const t2z = ux * t1y - uy * t1x;
+
+            g.userData.suckPhase += dt * (g.userData.suckSpin + vacPow * 1.4) * g.userData.suckDir;
+            const cs = Math.cos(g.userData.suckPhase);
+            const sn = Math.sin(g.userData.suckPhase);
+            const closeFactor = Math.max(0, 1 - nozDist / 3.0);
+            const radialStep = Math.min(nozDist, pull * (1 + closeFactor * 0.45));
+            const spiralAmp = Math.min(1.0, Math.max(0.18, nozDist / 2.3)) * (3.8 + vacPow * 0.95);
+            const tanX = t1x * cs + t2x * sn;
+            const tanY = t1y * cs + t2y * sn;
+            const tanZ = t1z * cs + t2z * sn;
+
+            g.position.x += ux * radialStep + tanX * spiralAmp * dt;
+            g.position.y = Math.max(g.userData.half, g.position.y + uy * radialStep + tanY * spiralAmp * 0.72 * dt);
+            g.position.z += uz * radialStep + tanZ * spiralAmp * dt;
+
+            const spinBoost = 1 + closeFactor * 1.25;
+            g.rotation.x += dt * 9.5 * spinBoost;
+            g.rotation.y += dt * 12.0 * spinBoost * g.userData.suckDir;
+            g.rotation.z += dt * 7.5 * spinBoost;
+
             const shrink = nozDist < 1.7 ? Math.max(0.22, (nozDist - 0.3) / 1.4) : 1;
             g.scale.setScalar(shrink);
-            if (Math.random() < 0.45) {
-              vacParticles.emit(g.position.x, g.position.y + 0.08, g.position.z, dirX * invD * 7, dirY * invD * 7, dirZ * invD * 7, 0.24, 0x28d7ff);
+            if (Math.random() < 0.55) {
+              vacParticles.emit(
+                g.position.x, g.position.y + 0.08, g.position.z,
+                ux * 7.2 + tanX * 2.4, uy * 7.2 + tanY * 1.8, uz * 7.2 + tanZ * 2.4,
+                0.24, 0x28d7ff
+              );
             }
           }
         }
@@ -2435,11 +2543,11 @@ let manual = false;
 function frame(now) {
   requestAnimationFrame(frame);
   if (manual) return;
-  if ($('overlay').style.display !== 'none') { last = now; renderer.render(scene, camera); return; }
+  if ($('overlay').style.display !== 'none') { last = now; renderFrame(); return; }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   tick(dt);
-  renderer.render(scene, camera);
+  renderFrame();
 }
 requestAnimationFrame(frame);
 
@@ -2447,9 +2555,9 @@ requestAnimationFrame(frame);
 window.__game = {
   state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades,
   shredders, furnace, press, bots, craneRails, crane, upperWallMats, lowerWallMats,
-  syncTierTheme, activeTier, renderer, addShake, heroTemplates, vacuumModel,
+  syncTierTheme, activeTier, renderer, composer, bloomPass, addShake, heroTemplates, vacuumModel,
   manual(v = true) { manual = v; },
-  step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderer.render(scene, camera); },
+  step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderFrame(); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
   lookTarget,
@@ -2481,4 +2589,24 @@ if (params.get('tree') === '1') {
   startDay('krypto');
   state.gateTimer = CONFIG.day.gateOpenSec;
   spawnDelivery();
+  // Zusätzlicher satter Schrott-Haufen direkt in der Lieferzone
+  const demoTypes = ['blech', 'motor', 'elektronik'];
+  for (let i = 0; i < 24; i++) {
+    const isBtc = i === 3 || i === 17;
+    const isShiny = !isBtc && (i % 6 === 0);
+    const g = isBtc ? makeBitcoinScrap() : makeScrap(demoTypes[i % demoTypes.length], isShiny);
+    const ang = (i / 24) * Math.PI * 2 + rand(-0.25, 0.25);
+    const rad = Math.sqrt((i + 0.5) / 24) * 3.4;
+    g.position.set(
+      Math.cos(ang) * rad + rand(-0.35, 0.35),
+      g.userData.half + (i % 4 === 0 ? 0.12 : 0),
+      -9.2 + Math.sin(ang) * rad * 0.85 + rand(-0.35, 0.35)
+    );
+    g.rotation.set(rand(-0.2, 0.2), rand(0, Math.PI * 2), rand(-0.2, 0.2));
+    g.userData.falling = false;
+    g.userData.vy = 0;
+    g.userData.vz = 0;
+    scene.add(g);
+    floorScrap.push(g);
+  }
 }
