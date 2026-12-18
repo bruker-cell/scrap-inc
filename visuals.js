@@ -20,23 +20,23 @@ function tex(c, repeat = true) {
 // ---------- Render-Look ----------
 export function setupLook(renderer, scene) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = CONFIG.graphics.exposure;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  // Kleine selbstgebaute Umgebung, damit Metall etwas spiegelt
+  // Kleine selbstgebaute Umgebung, damit Metall satt spiegelt
   const pm = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
-  env.background = new THREE.Color(0x6a5a4a);
+  env.background = new THREE.Color(0x7c6048);
   const lamp = (c, w, h, d, x, y, z) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c }));
     m.position.set(x, y, z); env.add(m);
   };
-  lamp(0xfff0d0, 30, 1, 30, 0, 18, 0);        // Decke hell
-  lamp(0xffb070, 1, 12, 30, 18, 4, 0);         // warmes Fenster rechts
-  lamp(0x7aa6d8, 1, 8, 20, -18, 5, 0);         // kühles Licht links
-  lamp(0x3a3028, 40, 1, 40, 0, -10, 0);        // dunkler Boden
+  lamp(0xfff4d6, 32, 1, 32, 0, 18, 0);        // helle warme Decke
+  lamp(0xffa652, 1, 14, 32, 18, 4, 0);         // kräftiges warmes Sonnenlicht rechts
+  lamp(0x6eb8ff, 1, 10, 22, -18, 5, 0);        // kühler Cyan-Blau-Kontrast links
+  lamp(0x453528, 40, 1, 40, 0, -10, 0);        // warmer Bodenreflex
   scene.environment = pm.fromScene(env, 0.04).texture;
-  scene.environmentIntensity = CONFIG.graphics.envIntensity;
-  scene.fog = new THREE.Fog(0xe9a266, 32, 115);
+  scene.environmentIntensity = Math.max(CONFIG.graphics.envIntensity, 0.85);
+  scene.fog = new THREE.Fog(0xe88a45, 30, 112);
   pm.dispose();
 }
 
@@ -95,7 +95,39 @@ function signMaterial(text, w, h, bg = '#1b1b1b', fg = '#ffb02e') {
   g.fillStyle = fg; g.font = `900 ${Math.round(c.height * 0.55)}px "Trebuchet MS", Arial, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, c.width / 2, c.height / 2 + 4);
-  return new THREE.MeshStandardMaterial({ map: tex(c, false), roughness: 0.6, emissive: 0xffffff, emissiveMap: tex(c, false), emissiveIntensity: 0.35 });
+  const t = tex(c, false);
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 });
+}
+
+function posterMaterial(drawFn) {
+  const [c, g] = canvas(384, 512);
+  drawFn(g, 384, 512);
+  // Einheitlicher Retro-Rahmen & Nieten
+  g.strokeStyle = '#181b20'; g.lineWidth = 16; g.strokeRect(8, 8, 368, 496);
+  g.strokeStyle = '#f5f2e8'; g.lineWidth = 5; g.strokeRect(18, 18, 348, 476);
+  for (const [rx, ry] of [[30, 30], [354, 30], [30, 482], [354, 482]]) {
+    g.fillStyle = '#181b20'; g.beginPath(); g.arc(rx, ry, 6, 0, Math.PI * 2); g.fill();
+  }
+  const t = tex(c, false);
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14 });
+}
+
+function drawGear(g, cx, cy, r, teeth, fill, hole) {
+  g.save();
+  g.translate(cx, cy);
+  g.fillStyle = fill;
+  g.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const a = (i * Math.PI) / teeth;
+    const rad = i % 2 === 0 ? r : r * 0.78;
+    const x = Math.cos(a) * rad, y = Math.sin(a) * rad;
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  }
+  g.closePath();
+  g.fill();
+  g.fillStyle = hole;
+  g.beginPath(); g.arc(0, 0, r * 0.38, 0, Math.PI * 2); g.fill();
+  g.restore();
 }
 
 function zoneDecal() {
@@ -112,6 +144,23 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const colliders = [];
   const add = (m, shadow = true) => { m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
   const mat = (color, rough = 0.6, metal = 0.2) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+
+  // Weiße Trennleiste zwischen grünem Sockel (y=0..2) und orangem Oberteil
+  const trimMat = mat(0xf4f6f8, 0.35, 0.1);
+  const trimH = 0.16, trimT = 0.08, trimY = 2.0;
+  const trim = (w, d, x, z) => {
+    const m = add(new THREE.Mesh(new THREE.BoxGeometry(w, trimH, d), trimMat), false);
+    m.position.set(x, trimY, z);
+  };
+  // Ostwand & Südwand
+  trim(trimT, ROOM.z * 2, ROOM.x - trimT / 2, 0);
+  trim(ROOM.x * 2, trimT, 0, ROOM.z - trimT / 2);
+  // Westwand (Aufzug freilassen)
+  const westSeg = ROOM.z - EL.w / 2;
+  for (const sz of [-1, 1]) trim(trimT, westSeg, -ROOM.x + trimT / 2, sz * (EL.w / 2 + westSeg / 2));
+  // Nordwand (Tor freilassen)
+  const northSeg = (ROOM.x * 2 - GATE.w) / 2;
+  for (const sx of [-1, 1]) trim(northSeg, trimT, sx * (GATE.w / 2 + northSeg / 2), -ROOM.z + trimT / 2);
 
   // Fässer
   const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.1, 16);
@@ -132,22 +181,67 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     m.rotation.y = rand(-0.2, 0.2);
     if (y === 0) colliders.push({ x0: x - s / 2 - 0.1, x1: x + s / 2 + 0.1, z0: z - s / 2 - 0.1, z1: z + s / 2 + 0.1 });
   }
-  // Rohre an Nord- und Ostwand
-  const pipeMat = mat(0x9aa1a9, 0.35, 0.85);
-  const flangeMat = mat(0x2b2f36, 0.5, 0.6);
-  const pipe = (len, x, y, z, axis) => {
-    const p = add(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, len, 12), pipeMat));
+
+  // Dicke blaue Industrie-Rohre mit leuchtenden Cyan/Weiß-LED-Ringen (wiederverwendete Geometrien & Materialien)
+  const bluePipeMat = mat(0x1d72cc, 0.32, 0.45);
+  const flangeMat = mat(0x212730, 0.5, 0.6);
+  const ledRingMat = new THREE.MeshStandardMaterial({
+    color: 0xd8f8ff,
+    emissive: 0xd8f8ff,
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const pipeRadius = 0.34;
+  const ledTorusGeo = new THREE.TorusGeometry(pipeRadius + 0.03, 0.055, 8, 16);
+  const flangeGeo = new THREE.CylinderGeometry(pipeRadius + 0.08, pipeRadius + 0.08, 0.16, 12);
+
+  const addLedCollar = (parent, yLocal) => {
+    const led = new THREE.Mesh(ledTorusGeo, ledRingMat);
+    led.rotation.x = Math.PI / 2;
+    led.position.y = yLocal;
+    parent.add(led);
+  };
+  const addFlange = (parent, yLocal) => {
+    const f = new THREE.Mesh(flangeGeo, flangeMat);
+    f.position.y = yLocal;
+    parent.add(f);
+  };
+
+  // Vertikale dicke blaue Eck- und Wand-Rohre
+  const vertGeo = new THREE.CylinderGeometry(pipeRadius, pipeRadius, ROOM.h, 12);
+  const vertPositions = [
+    [-ROOM.x + 0.42, -ROOM.z + 0.42],
+    [ROOM.x - 0.42, -ROOM.z + 0.42],
+    [-ROOM.x + 0.42, ROOM.z - 0.42],
+    [ROOM.x - 0.42, ROOM.z - 0.42],
+    [-ROOM.x + 0.38, -3.2],
+    [-ROOM.x + 0.38, 3.2],
+  ];
+  for (const [vx, vz] of vertPositions) {
+    const vp = add(new THREE.Mesh(vertGeo, bluePipeMat));
+    vp.position.set(vx, ROOM.h / 2, vz);
+    for (const ly of [-3.2, 0.2, 3.2]) addLedCollar(vp, ly);
+    for (const fy of [-4.4, -1.5, 1.7, 4.5]) addFlange(vp, fy);
+  }
+
+  // Horizontale Wand- und Deckenrohre (ebenfalls dick blau mit LED-Ringen)
+  const hPipe = (len, x, y, z, axis) => {
+    const p = add(new THREE.Mesh(new THREE.CylinderGeometry(pipeRadius * 0.9, pipeRadius * 0.9, len, 12), bluePipeMat));
     p.position.set(x, y, z);
     if (axis === 'x') p.rotation.z = Math.PI / 2; else p.rotation.x = Math.PI / 2;
-    for (let k = -Math.floor(len / 10); k <= Math.floor(len / 10); k++) {
-      const f = add(new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.14, 12), flangeMat), false);
-      f.position.y = k * 5; p.add(f);
+    const step = 6;
+    for (let k = -Math.floor(len / (step * 2)); k <= Math.floor(len / (step * 2)); k++) {
+      addFlange(p, k * step);
+      addLedCollar(p, k * step + 1.8);
     }
   };
-  pipe(ROOM.x * 2 - 2, 0, 8.3, -ROOM.z + 0.5, 'x');
-  pipe(ROOM.x * 2 - 2, 0, 7.5, -ROOM.z + 0.5, 'x');
-  pipe(ROOM.z * 2 - 2, ROOM.x - 0.5, 7.2, 0, 'z');
-  pipe(ROOM.z * 2 - 2, -ROOM.x + 0.5, 7.2, -6, 'z');
+  hPipe(ROOM.x * 2 - 1.6, 0, 8.6, -ROOM.z + 0.55, 'x');
+  hPipe(ROOM.z * 2 - 1.6, ROOM.x - 0.55, 8.2, 0, 'z');
+  hPipe(ROOM.z * 2 - 1.6, -ROOM.x + 0.55, 8.2, 0, 'z');
+  hPipe(ROOM.x * 2 - 1.6, 0, ROOM.h - 0.55, -7.2, 'x');
+  hPipe(ROOM.x * 2 - 1.6, 0, ROOM.h - 0.55, 7.2, 'x');
+
   // Deckenträger und Hängelampen
   const beamMat = mat(0x2b2f36, 0.7, 0.4);
   for (const z of [-11, -3.5, 4, 11.5]) {
@@ -165,6 +259,88 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.4, 5), mat(0x111111));
     cord.position.y = 0.95; sh.add(cord);
   }
+
+  // 3 bunte Retro-Fabrik-Poster (links, rechts, hinten)
+  const posterGeo = new THREE.PlaneGeometry(3.0, 4.0);
+  const addPoster = (x, y, z, ry, drawFn) => {
+    const p = new THREE.Mesh(posterGeo, posterMaterial(drawFn));
+    p.position.set(x, y, z);
+    p.rotation.y = ry;
+    scene.add(p);
+  };
+  // 1. Links (Westwand): Hellblaues Qualitäts-Schrott Poster mit Zahnrad-Maskottchen
+  addPoster(-ROOM.x + 0.04, 4.6, -7.2, Math.PI / 2, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#4bc9f5'); bg.addColorStop(1, '#1d72cc');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fff5cf';
+    g.beginPath(); g.arc(w / 2, 235, 118, 0, Math.PI * 2); g.fill();
+    drawGear(g, w / 2, 235, 86, 10, '#f27d1a', '#181b20');
+    // Maskottchen-Augen & Grinsen im Zahnrad
+    g.fillStyle = '#fff';
+    g.beginPath(); g.arc(w / 2 - 14, 228, 7, 0, Math.PI * 2); g.arc(w / 2 + 14, 228, 7, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#ffd24a'; g.lineWidth = 5;
+    g.beginPath(); g.arc(w / 2, 236, 16, 0.2, Math.PI - 0.2); g.stroke();
+    g.fillStyle = '#181b20'; g.fillRect(28, 42, w - 56, 56);
+    g.fillStyle = '#ffd24a'; g.font = '900 28px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('QUALITÄTS-SCHROTT', w / 2, 70);
+    g.fillStyle = '#fff'; g.font = '900 25px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('FÜR EIN BESSERES', w / 2, 405);
+    g.fillStyle = '#ffe55c'; g.font = '900 34px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('MORGEN!', w / 2, 446);
+  });
+  // 2. Rechts (Ostwand): Gelb-grünes Schredder-Poster
+  addPoster(ROOM.x - 0.04, 4.6, 5.5, -Math.PI / 2, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#ffe347'); bg.addColorStop(1, '#229954');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    // Diagonale Streifen oben
+    g.fillStyle = '#181b20';
+    g.fillRect(26, 40, w - 52, 62);
+    g.fillStyle = '#ffe347'; g.font = '900 38px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('SCHREDDER', w / 2, 72);
+    // Stilisierter Pfeil + Zähne in die Mitte
+    g.fillStyle = '#181b20';
+    g.beginPath();
+    g.moveTo(w / 2 - 42, 130); g.lineTo(w / 2 + 42, 130); g.lineTo(w / 2 + 42, 210);
+    g.lineTo(w / 2 + 78, 210); g.lineTo(w / 2, 295); g.lineTo(w / 2 - 78, 210); g.lineTo(w / 2 - 42, 210);
+    g.closePath(); g.fill();
+    g.fillStyle = '#f27d1a';
+    for (let x = 74; x <= 290; x += 48) {
+      g.beginPath(); g.moveTo(x, 315); g.lineTo(x + 24, 345); g.lineTo(x + 48, 315); g.closePath(); g.fill();
+    }
+    g.fillStyle = '#181b20'; g.fillRect(28, 378, w - 56, 84);
+    g.fillStyle = '#7dff9a'; g.font = '900 32px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('IMMER FÜTTERN!', w / 2, 420);
+  });
+  // 3. Hinten (Südwand): Orange-dunkles Lost-Bitcoin-Poster
+  addPoster(-7.6, 4.5, ROOM.z - 0.04, Math.PI, (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#f27d1a'); bg.addColorStop(0.55, '#b83c0c'); bg.addColorStop(1, '#1a1d24');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#181b20'; g.fillRect(26, 40, w - 52, 62);
+    g.fillStyle = '#ffd24a'; g.font = '900 33px "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('LOST BITCOIN?', w / 2, 72);
+    // Goldene Bitcoin-Münze mit Strahlen
+    g.strokeStyle = 'rgba(255,220,90,0.45)'; g.lineWidth = 10;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      g.beginPath(); g.moveTo(w / 2 + Math.cos(a) * 86, 232 + Math.sin(a) * 86);
+      g.lineTo(w / 2 + Math.cos(a) * 124, 232 + Math.sin(a) * 124); g.stroke();
+    }
+    g.fillStyle = '#ffd24a'; g.beginPath(); g.arc(w / 2, 232, 76, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#fff5b8'; g.lineWidth = 6; g.beginPath(); g.arc(w / 2, 232, 64, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#8c4b00'; g.font = '900 84px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('₿', w / 2, 238);
+    g.fillStyle = '#ffd24a'; g.font = '900 26px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('SOFORT IN DEN', w / 2, 385);
+    g.fillStyle = '#fff'; g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
+    g.fillText('SCHREDDER!', w / 2, 430);
+  });
+
   // Schilder
   const sign = (text, w, h, x, y, z, ry, bg, fg) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), signMaterial(text, w, h, bg, fg));

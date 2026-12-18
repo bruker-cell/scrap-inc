@@ -27,13 +27,13 @@ renderer.shadowMap.enabled = true;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xf2a35a);
+scene.background = new THREE.Color(0xef9045);
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 200);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-scene.add(new THREE.HemisphereLight(0xfff1dd, 0x5a4a3a, 1.1));
-const sun = new THREE.DirectionalLight(0xffe2b8, 1.6);
+scene.add(new THREE.HemisphereLight(0xfff3de, 0x5c4636, 1.18));
+const sun = new THREE.DirectionalLight(0xffe0b0, 1.75);
 sun.position.set(6, 14, 8);
 sun.castShadow = true;
 sun.shadow.mapSize.set(CONFIG.graphics.shadowMap, CONFIG.graphics.shadowMap);
@@ -51,10 +51,10 @@ function panelMap(w, h, d) {                    // Paneel-Textur passend zur Wan
   return t;
 }
 function box(w, h, d, color, x, y, z, opts = {}) {
-  const panel = opts.panel ?? (color === 0xe8791d || color === 0x1f7a45);   // Wandfarben bekommen Paneele
+  const panel = opts.panel ?? (color === 0xf27d1a || color === 0x219653);   // Wandfarben bekommen Paneele
   const m = new THREE.Mesh(
     new THREE.BoxGeometry(w, h, d),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: opts.metal ?? 0.05, emissive: opts.emissive ?? 0x000000, map: panel ? panelMap(w, h, d) : null })
+    new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: opts.metal ?? 0.05, emissive: opts.emissive ?? 0x000000, map: panel ? panelMap(w, h, d) : null })
   );
   m.position.set(x, y, z);
   m.castShadow = opts.noShadow ? false : true;
@@ -94,7 +94,7 @@ const EL = { w: 3.2, h: 3.4 };   // Aufzug in der Westwand
   floor.receiveShadow = true;
   scene.add(floor);
 
-  const ORANGE = 0xe8791d, GREEN = 0x1f7a45;
+  const ORANGE = 0xf27d1a, GREEN = 0x219653;
   // Seitenwände: unten grün, oben orange
   for (const sx of [1]) {
     box(0.6, 2, ROOM.z * 2, GREEN, sx * (ROOM.x + 0.3), 1, 0);
@@ -194,8 +194,25 @@ const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
   // Kran als Silhouette
   box(0.8, 22, 0.8, 0x2b2b2b, -18, 11, -ROOM.z - 25, { noShadow: true });
   box(22, 0.6, 0.6, 0x2b2b2b, -9, 22, -ROOM.z - 25, { noShadow: true });
-  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(5, 24), new THREE.MeshBasicMaterial({ color: 0xffe9a8, fog: false }));
-  sunDisc.position.set(18, 22, -ROOM.z - 90);
+  // Größere warme Sonnenuntergangs-Sonne mit weichem Glow-Ring dahinter
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = glowCanvas.height = 128;
+  const gg = glowCanvas.getContext('2d');
+  const grad = gg.createRadialGradient(64, 64, 14, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255, 220, 120, 0.9)');
+  grad.addColorStop(0.45, 'rgba(255, 145, 45, 0.45)');
+  grad.addColorStop(1, 'rgba(255, 100, 20, 0)');
+  gg.fillStyle = grad;
+  gg.fillRect(0, 0, 128, 128);
+  const glowTex = new THREE.CanvasTexture(glowCanvas);
+  const sunGlow = new THREE.Mesh(
+    new THREE.CircleGeometry(21, 32),
+    new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+  );
+  sunGlow.position.set(5, 10.5, -ROOM.z - 84);
+  scene.add(sunGlow);
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), new THREE.MeshBasicMaterial({ color: 0xffd778, fog: false }));
+  sunDisc.position.set(5, 10.5, -ROOM.z - 82);
   scene.add(sunDisc);
 })();
 
@@ -203,6 +220,8 @@ const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
 const MACHINE = { x: 8.5, z: -2, w: 3, d: 3, h: 1.5 };
 const MACHINE2 = { x: 8.5, z: -7.5, w: 3, d: 3, h: 1.5 };
 const BELT = { x: MACHINE.x, z0: MACHINE.z + MACHINE.d / 2, z1: 9 };
+const hopperRimGeo = new THREE.TorusGeometry(1.9, 0.075, 8, 4);
+const hopperRimMat = new THREE.MeshStandardMaterial({ color: 0xd8f8ff, emissive: 0x28e0ff, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.2 });
 
 function createShredder(idx, x, z, beltZ1) {
   const root = new THREE.Group();
@@ -233,6 +252,10 @@ function createShredder(idx, x, z, beltZ1) {
   funnel.position.y = 0.45;
   funnel.castShadow = true;
   hopper.add(funnel);
+  const hopperRim = new THREE.Mesh(hopperRimGeo, hopperRimMat);
+  hopperRim.rotation.set(Math.PI / 2, 0, Math.PI / 4);
+  hopperRim.position.y = 0.90;
+  hopper.add(hopperRim);
   const hopperHit = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.1, 2.8), new THREE.MeshBasicMaterial({ visible: false }));
   hopperHit.position.set(0, 0.5, 0);
   hopperHit.userData.hopper = true;
@@ -357,44 +380,69 @@ function pickScrapType() {
 const scrapMats = {};
 const shinyScrapMats = {};
 for (const t of scrapTypes) {
-  scrapMats[t] = new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.2 });
-  shinyScrapMats[t] = new THREE.MeshStandardMaterial({ color: 0xffe070, emissive: 0xffb820, emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.85 });
+  scrapMats[t] = new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.55, metalness: t === 'blech' ? 0.7 : 0.25 });
+  shinyScrapMats[t] = new THREE.MeshStandardMaterial({ color: 0xffe070, emissive: 0xffb820, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.85 });
 }
 const scrapGeo = {
-  blech: new THREE.BoxGeometry(0.55, 0.12, 0.42),
-  motorBody: new THREE.BoxGeometry(0.45, 0.4, 0.45),
-  motorCyl: new THREE.CylinderGeometry(0.1, 0.1, 0.3, 8),
-  board: new THREE.BoxGeometry(0.42, 0.1, 0.3),
-  chip: new THREE.BoxGeometry(0.12, 0.08, 0.12),
+  canBody: new THREE.CylinderGeometry(0.16, 0.16, 0.34, 12),
+  canLid: new THREE.CylinderGeometry(0.168, 0.168, 0.032, 12),
+  canBand: new THREE.CylinderGeometry(0.165, 0.165, 0.16, 12),
+  motorBody: new THREE.BoxGeometry(0.36, 0.34, 0.38),
+  motorShaft: new THREE.CylinderGeometry(0.055, 0.055, 0.58, 10),
+  motorCoil: new THREE.TorusGeometry(0.165, 0.044, 6, 12),
+  board: new THREE.BoxGeometry(0.48, 0.06, 0.34),
+  pcbGold: new THREE.BoxGeometry(0.38, 0.066, 0.055),
+  chip: new THREE.BoxGeometry(0.16, 0.055, 0.16),
 };
-const chipMat = new THREE.MeshStandardMaterial({ color: 0xf5c518 });
-const shinyChipMat = new THREE.MeshStandardMaterial({ color: 0xfff2a8, emissive: 0xffd24a, emissiveIntensity: 0.8, metalness: 0.85, roughness: 0.2 });
+const canMetalMat = new THREE.MeshStandardMaterial({ color: 0xd2dae2, roughness: 0.28, metalness: 0.8 });
+const canBandMats = [0x9b4dff, 0xf5c518, 0x28d7ff, 0xe64539].map(
+  (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.38, metalness: 0.15 })
+);
+const motorCaseMat = new THREE.MeshStandardMaterial({ color: 0x3b4859, roughness: 0.45, metalness: 0.5 });
+const copperCoilMat = new THREE.MeshStandardMaterial({ color: 0xe86c1e, emissive: 0x3a1400, roughness: 0.28, metalness: 0.78 });
+const pcbMat = new THREE.MeshStandardMaterial({ color: 0x169443, roughness: 0.42, metalness: 0.18 });
+const chipGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.25, metalness: 0.85 });
+const chipCyanMat = new THREE.MeshStandardMaterial({ color: 0x28e4ff, emissive: 0x14b8e8, emissiveIntensity: 0.95, roughness: 0.2, metalness: 0.3 });
+const shinyChipMat = new THREE.MeshStandardMaterial({ color: 0xfff2a8, emissive: 0xffd24a, emissiveIntensity: 0.85, metalness: 0.85, roughness: 0.2 });
+
 const bitcoinGeo = {
-  disc: new THREE.CylinderGeometry(0.28, 0.28, 0.08, 18),
-  rim: new THREE.TorusGeometry(0.26, 0.028, 6, 18),
-  bar: new THREE.BoxGeometry(0.055, 0.11, 0.28),
-  cross: new THREE.BoxGeometry(0.16, 0.11, 0.055),
+  disc: new THREE.CylinderGeometry(0.30, 0.30, 0.08, 20),
+  rim: new THREE.TorusGeometry(0.285, 0.03, 6, 20),
 };
-const bitcoinMat = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.75, metalness: 0.85, roughness: 0.2 });
-const bitcoinDetailMat = new THREE.MeshStandardMaterial({ color: 0xfff5b8, emissive: 0xffd24a, emissiveIntensity: 0.55, metalness: 0.9, roughness: 0.15 });
+const bitcoinFaceTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 8, 64, 64, 64);
+  gr.addColorStop(0, '#fff29c');
+  gr.addColorStop(0.7, '#ffd24a');
+  gr.addColorStop(1, '#d98a00');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#995500';
+  g.lineWidth = 7;
+  g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = '#7a3e00';
+  g.font = '900 72px "Trebuchet MS", Arial, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('₿', 64, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const bitcoinEdgeMat = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.65, metalness: 0.88, roughness: 0.18 });
+const bitcoinFaceMat = new THREE.MeshStandardMaterial({ map: bitcoinFaceTex, emissiveMap: bitcoinFaceTex, emissive: 0xffb820, emissiveIntensity: 0.55, metalness: 0.82, roughness: 0.22 });
+const bitcoinDiscMats = [bitcoinEdgeMat, bitcoinFaceMat, bitcoinFaceMat];
 
 function makeBitcoinScrap() {
   const g = new THREE.Group();
-  const disc = new THREE.Mesh(bitcoinGeo.disc, bitcoinMat);
+  const disc = new THREE.Mesh(bitcoinGeo.disc, bitcoinDiscMats);
   disc.castShadow = true;
   g.add(disc);
-  const rim = new THREE.Mesh(bitcoinGeo.rim, bitcoinDetailMat);
+  const rim = new THREE.Mesh(bitcoinGeo.rim, bitcoinEdgeMat);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.035;
+  rim.position.y = 0.032;
   g.add(rim);
-  const vbar = new THREE.Mesh(bitcoinGeo.bar, bitcoinDetailMat);
-  vbar.position.y = 0.01;
-  g.add(vbar);
-  for (const dz of [-0.07, 0.07]) {
-    const c = new THREE.Mesh(bitcoinGeo.cross, bitcoinDetailMat);
-    c.position.set(0.02, 0.01, dz);
-    g.add(c);
-  }
   g.userData = { scrap: true, type: 'elektronik', shiny: false, bitcoin: true, half: 0.05 };
   return g;
 }
@@ -402,11 +450,30 @@ function makeBitcoinScrap() {
 function makeScrap(type, shiny = false) {
   const g = new THREE.Group();
   const mk = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  const bodyMat = shiny ? shinyScrapMats[type] : scrapMats[type];
-  let half = 0.2;
-  if (type === 'blech') { mk(scrapGeo.blech, bodyMat); half = 0.06; }
-  else if (type === 'motor') { mk(scrapGeo.motorBody, bodyMat); mk(scrapGeo.motorCyl, shiny ? shinyScrapMats.blech : scrapMats.blech, 0, 0.3, 0); half = 0.2; }
-  else { mk(scrapGeo.board, bodyMat); mk(scrapGeo.chip, shiny ? shinyChipMat : chipMat, 0.1, 0.09, 0); half = 0.06; }
+  let half = 0.18;
+  if (type === 'blech') {
+    mk(scrapGeo.canBody, shiny ? shinyScrapMats.blech : canMetalMat);
+    mk(scrapGeo.canLid, shiny ? shinyScrapMats.blech : canMetalMat, 0, 0.165, 0);
+    mk(scrapGeo.canLid, shiny ? shinyScrapMats.blech : canMetalMat, 0, -0.165, 0);
+    const bandMat = shiny ? shinyChipMat : canBandMats[(Math.random() * canBandMats.length) | 0];
+    mk(scrapGeo.canBand, bandMat, 0, 0, 0);
+    half = 0.18;
+  } else if (type === 'motor') {
+    mk(scrapGeo.motorBody, shiny ? shinyScrapMats.motor : motorCaseMat);
+    const shaft = mk(scrapGeo.motorShaft, shiny ? shinyScrapMats.blech : canMetalMat);
+    shaft.rotation.z = Math.PI / 2;
+    const coilMat = shiny ? shinyChipMat : copperCoilMat;
+    for (const sx of [-0.11, 0.11]) {
+      const c = mk(scrapGeo.motorCoil, coilMat, sx, 0, 0);
+      c.rotation.y = Math.PI / 2;
+    }
+    half = 0.19;
+  } else {
+    mk(scrapGeo.board, shiny ? shinyScrapMats.elektronik : pcbMat);
+    mk(scrapGeo.pcbGold, shiny ? shinyChipMat : chipGoldMat, 0, 0, 0.145);
+    mk(scrapGeo.chip, shiny ? shinyChipMat : chipCyanMat, 0.05, 0.045, -0.02);
+    half = 0.04;
+  }
   g.userData = { scrap: true, type, shiny: !!shiny, bitcoin: false, half };
   return g;
 }
@@ -580,6 +647,19 @@ function popup(worldPos, text, opts = {}) {
   setTimeout(() => el.remove(), 1100);
 }
 
+function pushMoneyFeed(text, kind = 'normal') {
+  const feed = $('money-feed');
+  if (!feed) return;
+  const el = document.createElement('div');
+  el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : '');
+  el.textContent = text;
+  feed.prepend(el);
+  while (feed.children.length > 5) feed.lastElementChild.remove();
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); }, 1150);
+  setTimeout(() => el.remove(), 1550);
+}
+
 // ---------- Eimer & Sauger-Kanone in der Hand ----------
 const bucketModel = new THREE.Group();
 const bMat = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, roughness: 0.4, metalness: 0.6, side: THREE.DoubleSide });
@@ -596,33 +676,42 @@ bucketModel.position.set(0.42, -0.36, -0.75);
 bucketModel.rotation.set(0.2, 0, 0.1);
 camera.add(bucketModel);
 
-// Sauger-Kanone (Can-'Em-All-Stil: Orange & Cyan)
+// Sauger-Kanone (wuchtiges Weiß-Orange-Gehäuse + 3 leuchtende Cyan-Energieringe)
 const vacuumModel = new THREE.Group();
-const vacOrange = new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.45, metalness: 0.25 });
-const vacDark = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5, metalness: 0.55 });
-const vacCyan = new THREE.MeshStandardMaterial({ color: 0x28d7ff, emissive: 0x0b7b9e, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.5 });
-const vacBody = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.20, 0.46), vacOrange);
-const vacBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.36, 12), vacDark);
+const vacOrange = new THREE.MeshStandardMaterial({ color: 0xf27d1a, roughness: 0.38, metalness: 0.22 });
+const vacWhite = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.3, metalness: 0.15 });
+const vacDark = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.5, metalness: 0.55 });
+const vacCyan = new THREE.MeshStandardMaterial({ color: 0x28d7ff, emissive: 0x0b7b9e, emissiveIntensity: 0.8, roughness: 0.25, metalness: 0.4 });
+const vacRingMat = new THREE.MeshStandardMaterial({ color: 0xb8f6ff, emissive: 0x22dcff, emissiveIntensity: 1.3, roughness: 0.18, metalness: 0.2 });
+
+const vacBody = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.24, 0.48), vacOrange);
+const vacShell = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.11, 0.40), vacWhite);
+vacShell.position.set(0, 0.08, -0.02);
+const vacBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.115, 0.40, 14), vacDark);
 vacBarrel.rotation.x = Math.PI / 2;
-vacBarrel.position.set(0, 0.01, -0.34);
-const vacTip = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.085, 0.14, 14, 1, true), vacCyan);
+vacBarrel.position.set(0, 0.01, -0.36);
+const vacTip = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.095, 0.15, 14, 1, true), vacCyan);
 vacTip.material.side = THREE.DoubleSide;
 vacTip.rotation.x = Math.PI / 2;
-vacTip.position.set(0, 0.01, -0.56);
-const vacTank = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.28, 12), new THREE.MeshStandardMaterial({ color: 0x103340, transparent: true, opacity: 0.6, roughness: 0.2 }));
+vacTip.position.set(0, 0.01, -0.60);
+const vacTank = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.30, 12), new THREE.MeshStandardMaterial({ color: 0x103340, transparent: true, opacity: 0.62, roughness: 0.2 }));
 vacTank.rotation.x = Math.PI / 2;
-vacTank.position.set(0, 0.14, -0.02);
-const vFill = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.24, 10), vacCyan);
+vacTank.position.set(0, 0.19, -0.02);
+const vFill = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.26, 10), vacCyan);
 vFill.rotation.x = Math.PI / 2;
-vFill.position.set(0, 0.14, -0.02);
-const vacRing = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.016, 6, 14), vacCyan);
-vacRing.position.set(0, 0.01, -0.22);
-const vacGrip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.10), vacDark);
-vacGrip.position.set(0, -0.14, 0.10);
+vFill.position.set(0, 0.19, -0.02);
+const vacRingGeo = new THREE.TorusGeometry(0.11, 0.018, 7, 16);
+for (const rz of [-0.23, -0.35, -0.47]) {
+  const ring = new THREE.Mesh(vacRingGeo, vacRingMat);
+  ring.position.set(0, 0.01, rz);
+  vacuumModel.add(ring);
+}
+const vacGrip = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.18, 0.11), vacDark);
+vacGrip.position.set(0, -0.15, 0.10);
 vacGrip.rotation.x = 0.25;
 const nozzleTip = new THREE.Object3D();
-nozzleTip.position.set(0, 0.01, -0.62);
-vacuumModel.add(vacBody, vacBarrel, vacTip, vacTank, vFill, vacRing, vacGrip, nozzleTip);
+nozzleTip.position.set(0, 0.01, -0.66);
+vacuumModel.add(vacBody, vacShell, vacBarrel, vacTip, vacTank, vFill, vacGrip, nozzleTip);
 vacuumModel.position.set(0.40, -0.34, -0.72);
 vacuumModel.rotation.set(0.08, 0.08, 0);
 vacuumModel.visible = false;
@@ -875,6 +964,9 @@ function tick(dt) {
   door.position.y = GATE.h / 2 + state.gateOpen * (GATE.h - 0.1);
 
   // Schrott fällt & Glitzern für Shiny/Bitcoin
+  const nowSec = performance.now() * 0.001;
+  bitcoinFaceMat.emissiveIntensity = 0.55 + Math.sin(nowSec * 5) * 0.25;
+  bitcoinEdgeMat.emissiveIntensity = 0.65 + Math.sin(nowSec * 5) * 0.25;
   for (const g of floorScrap) {
     if (g.userData.falling) {
       g.userData.vy -= CONFIG.delivery.gravity * dt;
@@ -889,8 +981,14 @@ function tick(dt) {
         g.userData.vz = 0;
         g.rotation.x = g.rotation.z = 0;
       }
-    } else if ((g.userData.shiny || g.userData.bitcoin) && Math.random() < 0.04) {
-      sparks.emit(g.position.x + rand(-0.2, 0.2), g.position.y + 0.15, g.position.z + rand(-0.2, 0.2), 0, 0.9, 0, 0.45, 0xffd24a);
+    } else {
+      if (g.userData.bitcoin && !g.userData.carriedByBot) {
+        g.rotation.y += dt * 1.6;
+        g.position.y = g.userData.half + 0.03 + Math.sin(nowSec * 3.5 + g.id) * 0.025;
+      }
+      if ((g.userData.shiny || g.userData.bitcoin) && Math.random() < 0.04) {
+        sparks.emit(g.position.x + rand(-0.2, 0.2), g.position.y + 0.15, g.position.z + rand(-0.2, 0.2), 0, 0.9, 0, 0.45, 0xffd24a);
+      }
     }
   }
 
@@ -918,8 +1016,13 @@ function tick(dt) {
 
   // 2. Sauger-Kanone (gedrückter Linksklick)
   const vacPow = stat('vacuumPower');
-  vacuumModel.position.z += (-0.72 - vacuumModel.position.z) * Math.min(1, dt * 14);
-  if (canMove && vacPow > 0 && mouseDown) {
+  const vacActive = canMove && vacPow > 0 && mouseDown;
+  const vacTargetZ = vacActive ? -0.72 + Math.sin(nowSec * 28) * 0.022 : -0.72;
+  vacuumModel.position.z += (vacTargetZ - vacuumModel.position.z) * Math.min(1, dt * 16);
+  const vacTargetRotX = vacActive ? 0.08 + Math.sin(nowSec * 24) * 0.026 : 0.08;
+  vacuumModel.rotation.x += (vacTargetRotX - vacuumModel.rotation.x) * Math.min(1, dt * 16);
+  vacRingMat.emissiveIntensity = vacActive ? 1.8 + Math.sin(nowSec * 20) * 0.65 : 1.15;
+  if (vacActive) {
     const vacRange = stat('reach') + vacPow * 3;
     camera.updateMatrixWorld();
     nozzleTip.getWorldPosition(tmpNozzle);
@@ -1142,6 +1245,7 @@ function tick(dt) {
         state[slot.cKey] = null;
         if (isCrit) {
           popup(new THREE.Vector3(sh.x, sh.h + 1.1, sh.z), 'CRIT x2!', { color: '#ffd24a' });
+          pushMoneyFeed('CRIT x2!', 'crit');
           sparks.burst(sh.x, sh.h + 0.7, sh.z, 14, 3.0, 0.7, 0xffd24a);
           blip(740, 0.12, 0.12);
         }
@@ -1163,6 +1267,9 @@ function tick(dt) {
         state.money += payout;
         const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
         popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
+        const feedKind = g.userData.bitcoin ? 'bitcoin' : (g.userData.crit ? 'crit' : 'normal');
+        const feedLabel = g.userData.bitcoin ? '+$' + payout + ' BITCOIN!' : (g.userData.crit ? '+$' + payout + ' CRIT!' : '+$' + payout);
+        pushMoneyFeed(feedLabel, feedKind);
         blip(g.userData.crit ? 1040 : 880, 0.1, 0.1);
         sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
         scene.remove(g);
@@ -1198,7 +1305,7 @@ function tick(dt) {
     $('combo').hidden = true;
   }
   $('clock').textContent = fmtClock(stat('dayLength') - state.time);
-  $('day').firstChild.textContent = 'Tag ' + state.day;
+  $('day-num').textContent = 'TAG ' + state.day;
   const slots = bucketSlots();
   $('bcount').textContent = slots + '/' + stat('slots');
   $('barfill').style.width = (slots / Math.max(1, stat('slots'))) * 100 + '%';
@@ -1281,6 +1388,8 @@ function nextDay() {
   setTimeout(() => { if (!document.pointerLockElement && state.phase === 'day') $('overlay').style.display = 'flex'; }, 400);
 }
 
+camera.position.set(player.x, CONFIG.player.eyeHeight, player.z);
+
 // ---------- Hauptschleife und Test-Zugriff ----------
 let last = performance.now();
 let manual = false;
@@ -1303,6 +1412,7 @@ window.__game = {
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
   lookTarget,
+  pushMoneyFeed,
 };
 
 if (params.get('tree') === '1') {
