@@ -1,6 +1,6 @@
 // Skilltree-Oberfläche (HTML) im Blueprint-Stil mit Pan, Zoom, Stufen-Knoten und Meilenstein-Rauten.
 import { SKILLS, BRANCHES, TREE_SIZE } from './config.js';
-import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy } from './progress.js';
+import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige } from './progress.js';
 
 const css = `
 #tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff;user-select:none}
@@ -37,10 +37,14 @@ const css = `
 #tree .zbtn:hover{background:#29352d}
 
 #tree .bottombar{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;pointer-events:none;z-index:10}
-#tree .info{pointer-events:auto;flex:1;max-width:640px;background:rgba(12,24,17,.92);border:3px solid #2d5a3f;border-radius:12px;padding:10px 14px;font-size:15px;line-height:1.35;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+#tree .info{pointer-events:auto;flex:1;max-width:560px;background:rgba(12,24,17,.92);border:3px solid #2d5a3f;border-radius:12px;padding:10px 14px;font-size:15px;line-height:1.35;box-shadow:0 4px 12px rgba(0,0,0,.5)}
 #tree .info b{color:#ffd24a;font-size:16px}
-#tree .actions{pointer-events:auto;display:flex;gap:8px;align-items:center}
+#tree .actions{pointer-events:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 #tree .buybtn{display:none;background:#5fd16a;color:#111;border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #1f6b29}
+#tree .prestigebtn{background:#232b36;color:#c6d2e0;border:2px solid #4c5a6b;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #10141a;transition:filter .15s,background .15s}
+#tree .prestigebtn.ready{background:#ffd24a;color:#1b1b1b;border-color:#fff5c8;box-shadow:0 4px 0 #996c00}
+#tree .prestigebtn.confirm{background:#ff5a4a;color:#fff;border-color:#fff;box-shadow:0 4px 0 #8a1f15}
+#tree .prestigebtn:hover{filter:brightness(1.08)}
 #tree .nextbtn{background:#f08a24;color:#1b1b1b;border:0;border-radius:10px;padding:12px 18px;font-size:17px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #944d0a}
 #tree .nextbtn:hover{filter:brightness(1.08)}
 
@@ -51,7 +55,7 @@ const css = `
   #tree .bottombar{flex-direction:column;align-items:stretch;gap:8px}
   #tree .info{font-size:13px;padding:8px 10px;max-width:none}
   #tree .actions{justify-content:flex-end}
-  #tree .buybtn,#tree .nextbtn{padding:10px 13px;font-size:14px}
+  #tree .buybtn,#tree .nextbtn,#tree .prestigebtn{padding:9px 11px;font-size:13px}
 }
 `;
 
@@ -82,6 +86,7 @@ root.innerHTML = `
       <div class="info"></div>
       <div class="actions">
         <button class="buybtn">KAUFEN</button>
+        <button class="prestigebtn">WERK AUSBAUEN (PRESTIGE)</button>
         <button class="nextbtn">NÄCHSTER TAG (Leertaste)</button>
       </div>
     </div>
@@ -96,12 +101,15 @@ const svg = root.querySelector('svg');
 const statcard = root.querySelector('.statcard');
 const info = root.querySelector('.info');
 const buybtn = root.querySelector('.buybtn');
+const prestigebtn = root.querySelector('.prestigebtn');
 const nextbtn = root.querySelector('.nextbtn');
 
 let onNext = () => {};
 let onBought = () => {};
+let onPrestige = () => {};
 let extra = {};
 let selectedId = 'k0';
+let prestigeConfirm = false;
 
 const nodes = {};
 const lines = [];
@@ -165,6 +173,8 @@ for (const s of SKILLS) {
   n.style.setProperty('--c', BRANCHES[s.branch].color);
   n.innerHTML = `<span class="ico">${s.icon}</span><span class="lvl"></span>`;
   n.addEventListener('mouseenter', () => {
+    prestigeConfirm = false;
+    updatePrestigeButton();
     selectedId = s.id;
     describe(s);
     updateSelection();
@@ -172,6 +182,7 @@ for (const s of SKILLS) {
   n.addEventListener('click', (e) => {
     e.stopPropagation();
     if (dragMoved) return;
+    prestigeConfirm = false;
     if (selectedId === s.id || matchMedia('(pointer:fine)').matches) {
       if (buy(s.id)) {
         refresh();
@@ -181,9 +192,25 @@ for (const s of SKILLS) {
     selectedId = s.id;
     describe(s);
     updateSelection();
+    updatePrestigeButton();
   });
   world.appendChild(n);
   nodes[s.id] = n;
+}
+
+function updatePrestigeButton() {
+  const ready = canPrestige();
+  if (prestigeConfirm && ready) {
+    prestigebtn.className = 'prestigebtn confirm';
+    prestigebtn.textContent = 'AUSBAUEN BESTÄTIGEN!';
+  } else if (ready) {
+    prestigebtn.className = 'prestigebtn ready';
+    prestigebtn.textContent = 'WERK AUSBAUEN (PRESTIGE)';
+  } else {
+    const pct = Math.min(99, Math.floor(((progress.totalEarned || 0) / prestigeTarget()) * 100));
+    prestigebtn.className = 'prestigebtn';
+    prestigebtn.textContent = `WERK AUSBAUEN (${pct}%)`;
+  }
 }
 
 function updateSelection() {
@@ -235,16 +262,20 @@ export function refresh() {
     item.ln.setAttribute('stroke-width', active ? '6' : '4');
   }
   const boughtCount = SKILLS.filter((s) => levelOf(s.id) > 0).length;
-  statcard.innerHTML = `Tag ${extra.dayDone ?? progress.day} · Verdient: <b>$${extra.earned ?? 0}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0}) · Skills: <b>${boughtCount}/${SKILLS.length}</b>`;
+  const multStr = prestigeMult().toFixed(1).replace('.', ',');
+  statcard.innerHTML = `Werk #${progress.tier || 1} (×${multStr}) · Tag ${extra.dayDone ?? progress.day} · Verdient: <b>$${(extra.earned ?? 0).toLocaleString('de-DE')}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0}) · Skills: <b>${boughtCount}/${SKILLS.length}</b>`;
   const sel = SKILLS.find((s) => s.id === selectedId);
   if (sel) describe(sel);
   updateSelection();
+  updatePrestigeButton();
 }
 
 export function showTree(info_, handlers) {
   extra = info_;
   onNext = handlers.onNext;
   onBought = handlers.onBought || (() => {});
+  onPrestige = handlers.onPrestige || (() => {});
+  prestigeConfirm = false;
   root.style.display = 'flex';
   centerView();
   refresh();
@@ -318,16 +349,41 @@ panel.querySelectorAll('.zbtn').forEach((b) => {
 });
 
 buybtn.addEventListener('click', () => {
+  prestigeConfirm = false;
   if (selectedId && buy(selectedId)) {
     refresh();
     onBought();
   }
 });
 
-nextbtn.addEventListener('click', () => onNext());
+prestigebtn.addEventListener('click', () => {
+  if (!canPrestige()) {
+    const tier = progress.tier || 1;
+    info.innerHTML = `<b>🏭 Werk-Ausbau (Werk #${tier} → #${tier + 1})</b><br>Noch nicht bereit. Verdiene insgesamt <b>$${prestigeTarget().toLocaleString('de-DE')}</b> (aktuell $${(progress.totalEarned || 0).toLocaleString('de-DE')}) oder schalte <b>${boughtSkillCount()}/10</b> Skills frei.<br><span style="color:#ffd24a">Belohnung: dauerhaft +50 % Geld &amp; +3 Startpunkte pro Stufe!</span>`;
+    return;
+  }
+  if (!prestigeConfirm) {
+    prestigeConfirm = true;
+    updatePrestigeButton();
+    const tier = progress.tier || 1;
+    const nextMult = (prestigeMult() + 0.5).toFixed(1).replace('.', ',');
+    info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (alle Tages-Upgrades werden zurückgesetzt)!</span>`;
+    return;
+  }
+  prestigeConfirm = false;
+  doPrestige();
+  extra = { ...extra, earned: 0, gained: 0, dayDone: 1 };
+  onPrestige();
+  centerView();
+  refresh();
+  info.innerHTML = `<b>🏭 Werk #${progress.tier} eröffnet!</b><br>Dauerhafter Multiplikator: <b>×${prestigeMult().toFixed(1).replace('.', ',')}</b> · Du hast <b>${progress.points}</b> Startpunkte zum Verteilen!`;
+});
+
+nextbtn.addEventListener('click', () => { prestigeConfirm = false; onNext(); });
 addEventListener('keydown', (e) => {
   if (e.code === 'Space' && treeOpen()) {
     e.preventDefault();
+    prestigeConfirm = false;
     onNext();
   }
 });

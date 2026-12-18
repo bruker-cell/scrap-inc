@@ -48,6 +48,13 @@ export const CONFIG = {
     pointsPerDay: 2,       // Grundpunkte
     moneyPerPoint: 150,    // zusätzlich 1 Punkt pro so viel verdientes Geld
   },
+  // Tages-Events (ab Tag 2 aktiv)
+  events: {
+    gold:   { id: 'gold',   icon: '🌟', name: 'Gold-Lieferung',  desc: '+20 % Shiny-Chance',               color: '#ffd24a' },
+    sturm:  { id: 'sturm',  icon: '🌪️', name: 'Sturm-Lieferung', desc: '+50 % Schrottteile pro Lieferung', color: '#3aa0ff' },
+    krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+8 % Lost-Bitcoin-Chance',         color: '#ff9c2a' },
+    fieber: { id: 'fieber', icon: '🔥', name: 'Schredder-Fieber',desc: 'Schredder 30 % schneller',         color: '#ff5a4a' },
+  },
 };
 
 export const TREE_SIZE = { width: 2000, height: 1400 };

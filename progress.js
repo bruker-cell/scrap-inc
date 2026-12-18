@@ -6,6 +6,8 @@ export const progress = {
   money: 0,
   day: 1,
   points: 0,
+  tier: 1,
+  totalEarned: 0,
   levels: { k0: 1 },
   owned: new Set(['k0']), // Kompatibilität
 };
@@ -17,10 +19,12 @@ function syncOwned() {
 export function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && (d.v === 1 || d.v === 2)) {
+    if (d && (d.v === 1 || d.v === 2 || d.v === 3)) {
       progress.money = d.money | 0;
       progress.day = Math.max(1, d.day | 0);
       progress.points = Math.max(0, d.points | 0);
+      progress.tier = Math.max(1, (d.tier | 0) || 1);
+      progress.totalEarned = Math.max(progress.money, Number(d.totalEarned) || 0);
       progress.levels = { k0: 1 };
       if (d.levels && typeof d.levels === 'object') {
         for (const [id, lvl] of Object.entries(d.levels)) {
@@ -40,10 +44,12 @@ export function load() {
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      v: 2,
+      v: 3,
       money: progress.money,
       day: progress.day,
       points: progress.points,
+      tier: progress.tier,
+      totalEarned: progress.totalEarned,
       levels: progress.levels,
     }));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
@@ -91,7 +97,34 @@ export function isUnlocked(s) {
   return s.req.every((r) => levelOf(r) > 0);
 }
 
-/** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen. */
+export function prestigeMult() {
+  return 1 + Math.max(0, (progress.tier || 1) - 1) * 0.5;
+}
+
+export function prestigeTarget() {
+  return 2500 * Math.max(1, progress.tier || 1);
+}
+
+export function boughtSkillCount() {
+  return SKILLS.filter((s) => s.id !== 'k0' && levelOf(s.id) > 0).length;
+}
+
+export function canPrestige() {
+  return (progress.totalEarned || 0) >= prestigeTarget() || boughtSkillCount() >= 10;
+}
+
+export function doPrestige() {
+  progress.tier = (progress.tier || 1) + 1;
+  progress.day = 1;
+  progress.money = 0;
+  progress.levels = { k0: 1 };
+  progress.points = (progress.tier - 1) * 3;
+  syncOwned();
+  save();
+  return progress.tier;
+}
+
+/** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen (inkl. Prestige). */
 export function stat(name) {
   let add = 0, mul = 1;
   for (const s of SKILLS) {
@@ -100,7 +133,8 @@ export function stat(name) {
     if (s.effect.add) add += s.effect.add * lvl;
     if (s.effect.mul) mul *= Math.pow(s.effect.mul, lvl);
   }
-  return ((base()[name] || 0) + add) * mul;
+  const val = ((base()[name] || 0) + add) * mul;
+  return name === 'valueMult' ? val * prestigeMult() : val;
 }
 
 export function canBuy(id) {

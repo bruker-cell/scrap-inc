@@ -1,7 +1,7 @@
 // Schrottwerk – Meilenstein 2: Skilltree-Upgrades, Sauger, Magnet, Förderband, Bots, 2. Schredder, Shiny & Bitcoin.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { progress, load, save, stat } from './progress.js';
+import { progress, load, save, stat, levelOf } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import { setupLook, concreteTexture, panelTexture, buildProps, createLightShaft, createDust, Particles } from './visuals.js';
 
@@ -321,6 +321,124 @@ const shredders = [
 ];
 shredders[1].root.visible = false;
 
+// ---------- Schmelzofen (r8) & Hydraulik-Schrottpresse (r4 / r11) ----------
+const FURNACE = { x: 10.4, z: 2.2, w: 2.0, d: 2.6 };
+const furnace = (function createFurnace() {
+  const root = new THREE.Group();
+  root.position.set(FURNACE.x, 0, FURNACE.z);
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2c313a, roughness: 0.65, metalness: 0.45 });
+  const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf27d1a, roughness: 0.5, metalness: 0.25 });
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x454c57, roughness: 0.55, metalness: 0.5 });
+  const fireMat = new THREE.MeshStandardMaterial({ color: 0xffb32c, emissive: 0xff5a00, emissiveIntensity: 2.0, roughness: 0.25 });
+  const hzMat = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 });
+  hzMat.map.repeat.set(4, 1);
+
+  const fbox = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    root.add(m);
+    return m;
+  };
+
+  // Hauptgehäuse & Sockel
+  fbox(FURNACE.w + 0.18, 0.28, FURNACE.d + 0.18, darkMat, 0, 0.14, 0);
+  fbox(FURNACE.w, 2.35, FURNACE.d, darkMat, 0, 1.45, 0);
+  fbox(FURNACE.w + 0.06, 0.24, FURNACE.d + 0.06, hzMat, 0, 0.42, 0);
+  fbox(FURNACE.w + 0.08, 0.55, FURNACE.d + 0.08, orangeMat, 0, 2.35, 0);
+  // Überhängende Schmelz-Haube über dem Ausgabeband (x = 8.5, z = 2.2) – lässt Band & Barren frei durchfahren
+  fbox(2.3, 0.48, 1.8, darkMat, -1.35, 1.65, 0);
+  fbox(2.35, 0.16, 1.86, orangeMat, -1.35, 1.95, 0);
+  const hoodGlow = fbox(1.15, 0.06, 1.35, fireMat, -1.9, 1.40, 0);
+  // Glühende Feueröffnung Richtung Halle / Band
+  const fireMouth = fbox(0.14, 0.92, 1.45, fireMat, -FURNACE.w / 2 - 0.02, 1.02, 0);
+  // Gitter-Rahmen um Feueröffnung
+  fbox(0.18, 0.14, 1.68, orangeMat, -FURNACE.w / 2 - 0.04, 1.54, 0);
+  fbox(0.18, 0.14, 1.68, orangeMat, -FURNACE.w / 2 - 0.04, 0.52, 0);
+  // Schornstein Richtung Decke
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 6.4, 10), pipeMat);
+  stack.position.set(0.25, 5.7, -0.35);
+  stack.castShadow = stack.receiveShadow = true;
+  root.add(stack);
+  const stackRing = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.35, 10), orangeMat);
+  stackRing.position.set(0.25, 8.75, -0.35);
+  root.add(stackRing);
+
+  const fireLight = new THREE.PointLight(0xff5500, 14, 11);
+  fireLight.position.set(-1.35, 1.2, 0);
+  root.add(fireLight);
+
+  root.visible = false;
+  scene.add(root);
+  return { root, fireLight, fireMat, fireMouth, hoodGlow, x: FURNACE.x, z: FURNACE.z };
+})();
+
+const PRESS = { x: -8.5, z: -7.0, w: 2.6, d: 2.4 };
+const press = (function createHydraulicPress() {
+  const root = new THREE.Group();
+  root.position.set(PRESS.x, 0, PRESS.z);
+  const blueMat = new THREE.MeshStandardMaterial({ color: 0x1f6fd6, roughness: 0.45, metalness: 0.35 });
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.42, metalness: 0.2 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.6, metalness: 0.45 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdce4ec, roughness: 0.2, metalness: 0.85 });
+  const hzMat = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.6 });
+  hzMat.map.repeat.set(4, 1);
+
+  const pbox = (w, h, d, mat, x, y, z, parent = root) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+
+  // Sockel, Amboss & Warnstreifen
+  pbox(PRESS.w, 0.42, PRESS.d, darkMat, 0, 0.21, 0);
+  pbox(PRESS.w + 0.04, 0.20, PRESS.d + 0.04, hzMat, 0, 0.32, 0);
+  pbox(1.5, 0.14, 1.5, chromeMat, 0, 0.49, 0); // Amboss
+  pbox(1.6, 0.22, 0.55, yellowMat, 0, 0.38, PRESS.d / 2 + 0.22); // Zufuhr-Lippe
+
+  // Blauer Rahmen (2 Säulen + Querträger) + gelbe Akzente
+  pbox(0.45, 2.8, 0.55, blueMat, -1.02, 1.82, 0);
+  pbox(0.45, 2.8, 0.55, blueMat, 1.02, 1.82, 0);
+  pbox(PRESS.w, 0.52, 0.88, blueMat, 0, 3.16, 0);
+  pbox(PRESS.w + 0.06, 0.18, 0.92, yellowMat, 0, 3.46, 0);
+
+  // Hydraulikzylinder oben + beweglicher Stempel
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.95, 12), darkMat);
+  cyl.position.set(0, 3.72, 0);
+  cyl.castShadow = true;
+  root.add(cyl);
+
+  const ramGroup = new THREE.Group();
+  ramGroup.position.set(0, 1.8, 0);
+  root.add(ramGroup);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.85, 10), chromeMat);
+  rod.position.set(0, 0.95, 0);
+  rod.castShadow = true;
+  ramGroup.add(rod);
+  pbox(1.38, 0.42, 1.38, yellowMat, 0, 0.0, 0, ramGroup);
+  pbox(1.42, 0.14, 1.42, darkMat, 0, -0.24, 0, ramGroup);
+
+  // Verdichtetes Schrott-Paket auf dem Amboss
+  const baleMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.45, metalness: 0.65 });
+  const baleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.48, 0.86), baleMat);
+  baleMesh.position.set(0, 0.80, 0);
+  baleMesh.castShadow = baleMesh.receiveShadow = true;
+  root.add(baleMesh);
+
+  // Status-Lampe & Hitbox für manuelles Befüllen / Sauger-Kanone
+  const statusLight = pbox(0.26, 0.26, 0.26, new THREE.MeshStandardMaterial({ color: 0x22ff66, emissive: 0x22ff66, emissiveIntensity: 0.9 }), 1.02, 3.55, 0.25);
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(PRESS.w, 2.3, PRESS.d), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(0, 1.3, 0);
+  hit.userData.press = true;
+  root.add(hit);
+
+  root.visible = false;
+  scene.add(root);
+  return { root, ramGroup, baleMesh, statusLight, hit, x: PRESS.x, z: PRESS.z };
+})();
+
 // Boden-Förderband von Lieferzone (0, -10) Richtung Schredder (6.5, -2)
 const HALL_CONVEYOR = { x0: 0, z0: -10, x1: 6.5, z1: -2 };
 const hallBeltDx = HALL_CONVEYOR.x1 - HALL_CONVEYOR.x0;
@@ -484,9 +602,11 @@ const productGeo = {
   muenze: new THREE.CylinderGeometry(0.17, 0.17, 0.035, 18),
 };
 const productMats = {};
+const smeltedMats = {};
 function makeProduct(kind, opts = {}) {
   const def = CONFIG.products[kind] || CONFIG.products.stahl;
   productMats[kind] = productMats[kind] || new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.35, metalness: 0.4, emissive: def.color, emissiveIntensity: 0.3 });
+  smeltedMats[kind] = smeltedMats[kind] || new THREE.MeshStandardMaterial({ color: 0xffd782, roughness: 0.22, metalness: 0.72, emissive: 0xff6a00, emissiveIntensity: 1.05 });
   const g = new THREE.Group();
   if (def.shape === 'barren') {
     const m = new THREE.Mesh(productGeo.barren, productMats[kind]);
@@ -503,15 +623,18 @@ function makeProduct(kind, opts = {}) {
       g.add(m);
     }
   }
+  g.userData.kind = kind;
   if (opts.crit || opts.shiny || opts.bitcoin) g.scale.setScalar(1.18);
   return g;
 }
 
 const floorScrap = [];   // liegt am Boden und kann aufgehoben werden
 function spawnDelivery() {
-  const btcChance = stat('bitcoinChance');
-  const shChance = stat('shinyChance');
-  const count = Math.round(stat('pieces'));
+  const evId = state.event?.id;
+  const btcChance = stat('bitcoinChance') + (evId === 'krypto' ? 0.08 : 0);
+  const shChance = stat('shinyChance') + (evId === 'gold' ? 0.20 : 0);
+  const count = Math.round(stat('pieces') * (evId === 'sturm' ? 1.5 : 1));
+  if (evId === 'sturm') pushMoneyFeed('🌪️ EVENT BONUS! +50% SCHROTT', 'event');
   for (let i = 0; i < count; i++) {
     const isBtc = btcChance > 0 && Math.random() < btcChance;
     const isShiny = !isBtc && shChance > 0 && Math.random() < shChance;
@@ -526,7 +649,7 @@ function spawnDelivery() {
   }
 }
 
-// ---------- Ton (jede Lieferung klingt anders) ----------
+// ---------- Ton (startet erst nach erstem Klick) ----------
 const TONES = [
   { wave: 'sine',     notes: [0, 4, 7, 12] },
   { wave: 'square',   notes: [0, 0, 7, 7] },
@@ -540,6 +663,129 @@ const TONES = [
   { wave: 'square',   notes: [0, 12, 0, 12] },
 ];
 let audio = null;
+let vacHumOsc = null;
+let vacHumGain = null;
+let noiseBuf = null;
+let lastShredSfx = 0;
+
+function initAudio() {
+  if (!audio) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audio = new Ctx();
+    // Sanftes Sauger-Brummen (gefilterter Oszillator)
+    vacHumOsc = audio.createOscillator();
+    vacHumOsc.type = 'sawtooth';
+    vacHumOsc.frequency.value = 92;
+    const filt = audio.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 230;
+    filt.Q.value = 1.4;
+    vacHumGain = audio.createGain();
+    vacHumGain.gain.value = 0.0001;
+    vacHumOsc.connect(filt).connect(vacHumGain).connect(audio.destination);
+    vacHumOsc.start();
+    // Kurzer Rauschpuffer für mechanisches Schredder-Knirschen
+    const len = Math.floor(audio.sampleRate * 0.14);
+    noiseBuf = audio.createBuffer(1, len, audio.sampleRate);
+    const ch = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  }
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+}
+
+function updateVacuumAudio(active) {
+  if (!audio || !vacHumGain) return;
+  const target = active ? 0.036 : 0.0001;
+  vacHumGain.gain.setTargetAtTime(target, audio.currentTime, 0.05);
+}
+
+function playShredSound() {
+  if (!audio) return;
+  const now = performance.now();
+  if (now - lastShredSfx < 110) return;
+  lastShredSfx = now;
+  const t = audio.currentTime;
+  if (noiseBuf) {
+    const src = audio.createBufferSource();
+    src.buffer = noiseBuf;
+    const bp = audio.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(480, t);
+    bp.Q.value = 1.8;
+    const gn = audio.createGain();
+    gn.gain.setValueAtTime(0.06, t);
+    gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.10);
+    src.connect(bp).connect(gn).connect(audio.destination);
+    src.start(t);
+  }
+  const o = audio.createOscillator(), gn = audio.createGain();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(125, t);
+  o.frequency.exponentialRampToValueAtTime(62, t + 0.09);
+  gn.gain.setValueAtTime(0.045, t);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+  o.connect(gn).connect(audio.destination);
+  o.start(t); o.stop(t + 0.095);
+}
+
+function playPressImpactSound(dist = 0) {
+  if (!audio || dist > 16) return;
+  const t = audio.currentTime;
+  const att = Math.max(0.18, 1 - dist / 16);
+  const o = audio.createOscillator(), gn = audio.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(105, t);
+  o.frequency.exponentialRampToValueAtTime(36, t + 0.15);
+  gn.gain.setValueAtTime(0.10 * att, t);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(gn).connect(audio.destination);
+  o.start(t); o.stop(t + 0.17);
+}
+
+function playPayoutSound(kind = 'normal') {
+  if (!audio) return;
+  const t = audio.currentTime;
+  if (kind === 'bitcoin') {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((f, idx) => {
+      const at = t + idx * 0.055;
+      const o = audio.createOscillator(), gn = audio.createGain();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      gn.gain.setValueAtTime(0.0001, at);
+      gn.gain.exponentialRampToValueAtTime(0.09, at + 0.015);
+      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+      o.connect(gn).connect(audio.destination);
+      o.start(at); o.stop(at + 0.25);
+    });
+  } else if (kind === 'crit') {
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((f, idx) => {
+      const at = t + idx * 0.032;
+      const o = audio.createOscillator(), gn = audio.createGain();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      gn.gain.setValueAtTime(0.0001, at);
+      gn.gain.exponentialRampToValueAtTime(0.08, at + 0.012);
+      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
+      o.connect(gn).connect(audio.destination);
+      o.start(at); o.stop(at + 0.20);
+    });
+  } else {
+    [880, 1318.5].forEach((f, idx) => {
+      const at = t + idx * 0.04;
+      const o = audio.createOscillator(), gn = audio.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      gn.gain.setValueAtTime(0.075, at);
+      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.12);
+      o.connect(gn).connect(audio.destination);
+      o.start(at); o.stop(at + 0.13);
+    });
+  }
+}
+
 function playDeliveryTone(index) {
   if (!audio) return;
   const t = TONES[index % TONES.length];
@@ -605,7 +851,10 @@ const state = {
   belt: [],                         // Teile auf Ausgabe-Förderband 1
   queue2: [], current2: null, busy2: 0,
   belt2: [],                        // Teile auf Ausgabe-Förderband 2
+  pressQueue: [], pressCurrent: null, pressPhase: 0, pressImpacted: false,
   combo: 0, comboTimer: 0,
+  shake: 0,
+  event: null,
   deliveryTimes: [],
 };
 const shredderSlots = [
@@ -613,9 +862,39 @@ const shredderSlots = [
   { qKey: 'queue2', cKey: 'current2', bKey: 'busy2', beltKey: 'belt2' },
 ];
 function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(item), 0); }
+function addShake(amount) { state.shake = Math.min(0.18, (state.shake || 0) + amount); }
+function effectiveSecondsPerPiece() {
+  return stat('secondsPerPiece') * (state.event?.id === 'fieber' ? 0.70 : 1);
+}
 
-function startDay() {
+function updateEventHud() {
+  const badge = $('event-badge');
+  if (!badge) return;
+  if (!state.event) {
+    badge.hidden = true;
+    return;
+  }
+  badge.hidden = false;
+  badge.style.borderColor = state.event.color || '#ffd24a';
+  $('ev-name').textContent = `${state.event.icon} ${state.event.name}`;
+  $('ev-name').style.color = state.event.color || '#ffd24a';
+  $('ev-desc').textContent = state.event.desc;
+}
+
+function startDay(forcedEventId = null) {
   state.time = 0; state.nextDelivery = 0;
+  const evMap = CONFIG.events || {};
+  const evKeys = Object.keys(evMap);
+  if (forcedEventId && evMap[forcedEventId]) {
+    state.event = evMap[forcedEventId];
+  } else if (isDemo && evMap.krypto) {
+    state.event = evMap.krypto;
+  } else if (state.day >= 2 && evKeys.length) {
+    state.event = evMap[evKeys[(Math.random() * evKeys.length) | 0]];
+  } else {
+    state.event = null;
+  }
+  updateEventHud();
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
   for (let i = 0; i < n; i++) state.deliveryTimes.push(((i + 0.4) / n) * stat('dayLength') * 0.8);
@@ -651,7 +930,7 @@ function pushMoneyFeed(text, kind = 'normal') {
   const feed = $('money-feed');
   if (!feed) return;
   const el = document.createElement('div');
-  el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : '');
+  el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : kind === 'event' ? ' event' : kind === 'press' ? ' press' : '');
   el.textContent = text;
   feed.prepend(el);
   while (feed.children.length > 5) feed.lastElementChild.remove();
@@ -788,6 +1067,8 @@ function syncBots() {
 function syncFactoryUpgrades() {
   hallConveyorGroup.visible = stat('conveyorSpeed') > 0;
   shredders[1].root.visible = stat('shredderCount') >= 2;
+  furnace.root.visible = levelOf('r8') >= 1;
+  press.root.visible = levelOf('r4') > 0 || levelOf('r11') > 0;
   syncBots();
   updateBucketModel();
   updateToolLayout();
@@ -801,16 +1082,16 @@ let mouseDown = false;
 let vacFireTimer = 0;
 addEventListener('keydown', (e) => (keys[e.code] = true));
 addEventListener('keyup', (e) => (keys[e.code] = false));
-addEventListener('blur', () => { mouseDown = false; for (const k in keys) keys[k] = false; });   // keine hängenden Tasten
+addEventListener('blur', () => { mouseDown = false; updateVacuumAudio(false); for (const k in keys) keys[k] = false; });   // keine hängenden Tasten
 $('overlay').addEventListener('click', () => {
-  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-  audio.resume();
+  initAudio();
   renderer.domElement.requestPointerLock?.();
   $('overlay').style.display = 'none';
 });
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement) {
     mouseDown = false;
+    updateVacuumAudio(false);
     if (state.phase === 'day' || state.phase === 'evening') $('overlay').style.display = 'flex';
   }
 });
@@ -820,6 +1101,7 @@ addEventListener('mousemove', (e) => {
   player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - e.movementY * 0.0022));
 });
 addEventListener('mousedown', (e) => {
+  if (e.button === 0) initAudio();
   if (e.button === 0 && document.pointerLockElement) {
     mouseDown = true;
     vacFireTimer = 0;
@@ -843,10 +1125,12 @@ function lookTarget(maxReach = stat('reach')) {
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
   const targets = [...floorScrap, shredders[0].hopperHit, shredders[0].machineBody];
   if (shredders[1].root.visible) targets.push(shredders[1].hopperHit, shredders[1].machineBody);
+  if (press.root.visible) targets.push(press.hit);
   const hits = ray.intersectObjects(targets, true);
   for (const h of hits) {
     if (h.object === shredders[0].machineBody || h.object === shredders[1].machineBody) return null;
     if (h.object.userData.hopper) return { kind: 'hopper', shredderIndex: h.object.userData.shredderIndex || 0, point: h.point };
+    if (h.object.userData.press) return { kind: 'press', point: h.point };
     let o = h.object;
     while (o && !o.userData.scrap) o = o.parent;
     if (o && !o.userData.falling && !o.userData.carriedByBot) return { kind: 'scrap', obj: o };
@@ -870,6 +1154,35 @@ function enqueueScrap(item, shredderIdx = 0) {
   registerCombo(true);
 }
 
+function enqueuePress(item) {
+  state.pressQueue.push(item);
+  registerCombo(true);
+}
+
+// Fliegende Geschoss-Teile beim Abfeuern aus der Sauger-Kanone
+const flyingProjectiles = [];
+const projGeo = new THREE.BoxGeometry(0.22, 0.14, 0.22);
+const projMats = {
+  blech: new THREE.MeshStandardMaterial({ color: 0xb9c2cc, roughness: 0.4, metalness: 0.7 }),
+  motor: new THREE.MeshStandardMaterial({ color: 0xd9531e, roughness: 0.4, metalness: 0.5 }),
+  elektronik: new THREE.MeshStandardMaterial({ color: 0x2fa8d8, roughness: 0.35, metalness: 0.4 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.8 }),
+};
+function spawnShotProjectile(item, fromPos, toPos) {
+  const key = (item && (item.bitcoin || item.shiny)) ? 'gold' : itemType(item);
+  const mesh = new THREE.Mesh(projGeo, projMats[key] || projMats.blech);
+  mesh.position.copy(fromPos);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  flyingProjectiles.push({
+    mesh,
+    start: fromPos.clone(),
+    end: toPos.clone(),
+    t: 0,
+    dur: 0.18,
+  });
+}
+
 function collectScrapObj(obj) {
   const w = scrapObjWeight(obj);
   if (bucketSlots() + w > stat('slots')) return false;
@@ -891,7 +1204,12 @@ function useBucket() {
     const idx = tg.shredderIndex || 0;
     for (const item of state.bucket) enqueueScrap(item, idx);
     state.bucket.length = 0;
-    blip(220, 0.2);
+    playShredSound();
+    updateBucketModel();
+  } else if (tg.kind === 'press' && state.bucket.length) {
+    for (const item of state.bucket) enqueuePress(item);
+    state.bucket.length = 0;
+    playShredSound();
     updateBucketModel();
   }
 }
@@ -903,21 +1221,26 @@ const BEAMS = [
   { x0: MACHINE.x - MACHINE.w / 2 - 0.5, x1: MACHINE.x + MACHINE.w / 2 + 0.5, z0: MACHINE.z - MACHINE.d / 2 - 0.5, z1: MACHINE.z + MACHINE.d / 2 + 0.5 },
 ];
 const MACHINE2_COL = { x0: MACHINE2.x - MACHINE2.w / 2 - 0.5, x1: MACHINE2.x + MACHINE2.w / 2 + 0.5, z0: MACHINE2.z - MACHINE2.d / 2 - 0.5, z1: -3.6 };
+const FURNACE_COL = { x0: FURNACE.x - FURNACE.w / 2 - 0.3, x1: FURNACE.x + FURNACE.w / 2 + 0.3, z0: FURNACE.z - FURNACE.d / 2 - 0.3, z1: FURNACE.z + FURNACE.d / 2 + 0.3 };
+const PRESS_COL = { x0: PRESS.x - PRESS.w / 2 - 0.3, x1: PRESS.x + PRESS.w / 2 + 0.3, z0: PRESS.z - PRESS.d / 2 - 0.3, z1: PRESS.z + PRESS.d / 2 + 0.3 };
 
 function blocked(x, z) {
   const cab = state.elevOpen && Math.abs(z) < EL.w / 2 - 0.4 && x < -ROOM.x + 0.5 && x > -ROOM.x - 2.8;
   if (cab) return false;
   if (x < -ROOM.x + 0.5 || x > ROOM.x - 0.5 || z < -ROOM.z + 0.5 || z > ROOM.z - 0.5) return true;
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
+  if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
+  if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
 
 const tmpCamDir = new THREE.Vector3();
 const tmpToObj = new THREE.Vector3();
 const tmpNozzle = new THREE.Vector3();
+const tmpTargetPos = new THREE.Vector3();
 
 function tick(dt) {
-  if (state.phase === 'tree') return;
+  if (state.phase === 'tree') { updateVacuumAudio(false); return; }
   // Laufen
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -931,8 +1254,17 @@ function tick(dt) {
   }
   const moving = canMove && (f || s);
   state.bob = (state.bob || 0) + (moving ? dt * stat('speed') * 1.9 : 0);
-  camera.position.set(player.x, CONFIG.player.eyeHeight + (moving ? Math.sin(state.bob * 2) * CONFIG.graphics.headBob : 0), player.z);
-  camera.rotation.set(player.pitch, player.yaw, 0);
+  const shAmt = state.shake || 0;
+  const shX = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
+  const shY = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
+  const shR = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.05 : 0;
+  state.shake = Math.max(0, shAmt - dt * 0.45);
+  camera.position.set(
+    player.x + shX,
+    CONFIG.player.eyeHeight + (moving ? Math.sin(state.bob * 2) * CONFIG.graphics.headBob : 0) + shY,
+    player.z
+  );
+  camera.rotation.set(player.pitch, player.yaw, shR);
 
   // Tag und Lieferungen
   if (state.phase === 'day') {
@@ -956,7 +1288,13 @@ function tick(dt) {
     const on = Math.floor(state.announceLeft * 4) % 2 === 0;
     siren.intensity = on ? 30 : 4;
     sirenLamp.material.emissive.setHex(on ? 0xff6a00 : 0x220a00);
-    if (state.announceLeft <= 0) { state.gateTimer = CONFIG.day.gateOpenSec; spawnDelivery(); siren.intensity = 0; sirenLamp.material.emissive.setHex(0); }
+    if (state.announceLeft <= 0) {
+      state.gateTimer = CONFIG.day.gateOpenSec;
+      spawnDelivery();
+      addShake(0.08);
+      siren.intensity = 0;
+      sirenLamp.material.emissive.setHex(0);
+    }
   }
   if (state.gateTimer > 0) state.gateTimer -= dt;
   const gateTarget = state.gateTimer > 0 || (state.announceLeft > 0 && state.announceLeft < 1.5) ? 1 : 0;
@@ -982,9 +1320,18 @@ function tick(dt) {
         g.rotation.x = g.rotation.z = 0;
       }
     } else {
+      if (g.userData.sucking) g.userData.sucking = false;
+      else if (g.scale.x < 0.99 || g.position.y > g.userData.half + 0.08) {
+        g.scale.setScalar(1);
+        if (!g.userData.carriedByBot) {
+          g.position.y = Math.max(g.userData.half, g.position.y - 6 * dt);
+        }
+      }
       if (g.userData.bitcoin && !g.userData.carriedByBot) {
         g.rotation.y += dt * 1.6;
-        g.position.y = g.userData.half + 0.03 + Math.sin(nowSec * 3.5 + g.id) * 0.025;
+        if (g.position.y <= g.userData.half + 0.08) {
+          g.position.y = g.userData.half + 0.03 + Math.sin(nowSec * 3.5 + g.id) * 0.025;
+        }
       }
       if ((g.userData.shiny || g.userData.bitcoin) && Math.random() < 0.04) {
         sparks.emit(g.position.x + rand(-0.2, 0.2), g.position.y + 0.15, g.position.z + rand(-0.2, 0.2), 0, 0.9, 0, 0.45, 0xffd24a);
@@ -1017,6 +1364,7 @@ function tick(dt) {
   // 2. Sauger-Kanone (gedrückter Linksklick)
   const vacPow = stat('vacuumPower');
   const vacActive = canMove && vacPow > 0 && mouseDown;
+  updateVacuumAudio(vacActive);
   const vacTargetZ = vacActive ? -0.72 + Math.sin(nowSec * 28) * 0.022 : -0.72;
   vacuumModel.position.z += (vacTargetZ - vacuumModel.position.z) * Math.min(1, dt * 16);
   const vacTargetRotX = vacActive ? 0.08 + Math.sin(nowSec * 24) * 0.026 : 0.08;
@@ -1028,19 +1376,26 @@ function tick(dt) {
     nozzleTip.getWorldPosition(tmpNozzle);
     camera.getWorldDirection(tmpCamDir);
     const tgVac = lookTarget(vacRange);
-    if (tgVac && tgVac.kind === 'hopper' && state.bucket.length > 0) {
+    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press') && state.bucket.length > 0) {
       vacFireTimer -= dt;
       if (vacFireTimer <= 0) {
         vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
         const item = state.bucket.pop();
-        enqueueScrap(item, tgVac.shredderIndex || 0);
+        if (tgVac.kind === 'press') {
+          enqueuePress(item);
+          tmpTargetPos.set(press.x, 1.0, press.z);
+        } else {
+          enqueueScrap(item, tgVac.shredderIndex || 0);
+          const sh = shredders[tgVac.shredderIndex || 0];
+          tmpTargetPos.set(sh.x, sh.h + 0.5, sh.z);
+        }
         updateBucketModel();
         vacuumModel.position.z = -0.66;
-        blip(340, 0.05, 0.08);
-        const sh = shredders[tgVac.shredderIndex || 0];
-        const vx = (sh.x - tmpNozzle.x) * 3.5;
-        const vy = (sh.h + 0.5 - tmpNozzle.y) * 3.5;
-        const vz = (sh.z - tmpNozzle.z) * 3.5;
+        playShredSound();
+        spawnShotProjectile(item, tmpNozzle, tmpTargetPos);
+        const vx = (tmpTargetPos.x - tmpNozzle.x) * 3.5;
+        const vy = (tmpTargetPos.y - tmpNozzle.y) * 3.5;
+        const vz = (tmpTargetPos.z - tmpNozzle.z) * 3.5;
         for (let k = 0; k < 4; k++) {
           vacParticles.emit(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, vx + rand(-0.6, 0.6), vy + rand(-0.6, 0.6), vz + rand(-0.6, 0.6), 0.32, 0x28d7ff);
         }
@@ -1052,34 +1407,64 @@ function tick(dt) {
         const sz = tmpNozzle.z + tmpCamDir.z * 2.2 + rand(-0.4, 0.4);
         vacParticles.emit(sx, sy, sz, (tmpNozzle.x - sx) * 4, (tmpNozzle.y - sy) * 4, (tmpNozzle.z - sz) * 4, 0.25, 0x28d7ff);
       }
-      const pull = (9 + vacPow * 4) * dt;
+      const pull = (10 + vacPow * 4.5) * dt;
       for (const g of [...floorScrap]) {
         if (g.userData.falling || g.userData.carriedByBot) continue;
         tmpToObj.subVectors(g.position, camera.position);
-        const dist = tmpToObj.length();
-        if (dist > vacRange) continue;
-        const dot = dist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(dist)) : 1;
-        if (dot > 0.72 || dist < 1.6) {
+        const camDist = tmpToObj.length();
+        if (camDist > vacRange) continue;
+        const dot = camDist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(camDist)) : 1;
+        if (dot > 0.72 || camDist < 1.8) {
           if (bucketSlots() + scrapObjWeight(g) > stat('slots')) continue;
-          if (dist < 1.15) {
+          const dirX = tmpNozzle.x - g.position.x;
+          const dirY = tmpNozzle.y - g.position.y;
+          const dirZ = tmpNozzle.z - g.position.z;
+          const nozDist = Math.hypot(dirX, dirY, dirZ);
+          if (nozDist < 0.55) {
             if (collectScrapObj(g)) {
-              blip(620, 0.05, 0.08);
-              vacParticles.emit(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, rand(-1, 1), rand(-1, 1), rand(-1, 1), 0.22, 0x28d7ff);
+              blip(640, 0.05, 0.08);
+              vacParticles.burst(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, 8, 2.4, 0.26, 0x28d7ff);
             }
           } else {
-            const dirX = tmpNozzle.x - g.position.x;
-            const dirY = tmpNozzle.y - g.position.y;
-            const dirZ = tmpNozzle.z - g.position.z;
-            const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
-            g.position.x += (dirX / dLen) * pull;
-            g.position.y += (dirY / dLen) * pull;
-            g.position.z += (dirZ / dLen) * pull;
-            if (Math.random() < 0.35) {
-              vacParticles.emit(g.position.x, g.position.y + 0.1, g.position.z, (dirX / dLen) * 6, (dirY / dLen) * 6, (dirZ / dLen) * 6, 0.25, 0x28d7ff);
+            g.userData.sucking = true;
+            if (!g.userData.suckCurve) g.userData.suckCurve = (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1.3);
+            const invD = 1 / (nozDist || 1);
+            // Leicht gekrümmte Einzugs-Bahn zur Düse + Verkleinern kurz vor Düse
+            const swirl = Math.min(1, nozDist / 2.2) * g.userData.suckCurve * 2.2;
+            const perpX = -dirZ * invD;
+            const perpZ = dirX * invD;
+            g.position.x += (dirX * invD * pull) + perpX * swirl * dt;
+            g.position.y += (dirY * invD * pull) + Math.sin(nozDist * 2.2) * 0.65 * dt;
+            g.position.z += (dirZ * invD * pull) + perpZ * swirl * dt;
+            g.rotation.x += dt * 8;
+            g.rotation.y += dt * 10;
+            const shrink = nozDist < 1.7 ? Math.max(0.22, (nozDist - 0.3) / 1.4) : 1;
+            g.scale.setScalar(shrink);
+            if (Math.random() < 0.45) {
+              vacParticles.emit(g.position.x, g.position.y + 0.08, g.position.z, dirX * invD * 7, dirY * invD * 7, dirZ * invD * 7, 0.24, 0x28d7ff);
             }
           }
         }
       }
+    }
+  }
+
+  // Fliegende Geschoss-Teile updaten
+  for (let i = flyingProjectiles.length - 1; i >= 0; i--) {
+    const p = flyingProjectiles[i];
+    p.t += dt;
+    const f = Math.min(1, p.t / p.dur);
+    p.mesh.position.lerpVectors(p.start, p.end, f);
+    p.mesh.position.y += Math.sin(f * Math.PI) * 0.45;
+    p.mesh.rotation.x += dt * 18;
+    p.mesh.rotation.y += dt * 15;
+    if (Math.random() < 0.7) {
+      vacParticles.emit(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.4, 0.4), 0.16, 0x28d7ff);
+    }
+    if (f >= 1) {
+      sparks.burst(p.end.x, p.end.y, p.end.z, 5, 2.0, 0.38, 0xf5c518);
+      scene.remove(p.mesh);
+      flyingProjectiles.splice(i, 1);
     }
   }
 
@@ -1203,8 +1588,87 @@ function tick(dt) {
     }
   }
 
+  // Schmelzofen: Feuerlicht, Hitzefunken & Barren-Veredelung
+  if (furnace.root.visible) {
+    furnace.fireLight.intensity = 13 + Math.sin(nowSec * 9) * 3.5 + Math.cos(nowSec * 17) * 1.5;
+    furnace.fireMat.emissiveIntensity = 1.7 + Math.sin(nowSec * 8) * 0.4;
+    if (Math.random() < 0.35) {
+      sparks.emit(furnace.x - 1.05 + rand(-0.2, 0.2), rand(0.7, 1.3), furnace.z + rand(-0.4, 0.4), rand(-0.8, 0.2), rand(1.2, 2.6), rand(-0.4, 0.4), 0.55, 0xff7a1a);
+    }
+    if (Math.random() < 0.25) {
+      sparks.emit(furnace.x + 0.25 + rand(-0.15, 0.15), 8.9, furnace.z - 0.35 + rand(-0.15, 0.15), rand(-0.25, 0.25), rand(0.8, 1.6), rand(-0.25, 0.25), 0.65, 0xff9d2e);
+    }
+  }
+
+  // Hydraulik-Schrottpresse: Stampfrhythmus, Funken & Verdichtung
+  if (press.root.visible) {
+    // Naheliegenden Schrott im Umkreis von 2,5 m automatisch einziehen
+    if (canMove && state.pressQueue.length < 4) {
+      for (const g of [...floorScrap]) {
+        if (g.userData.falling || g.userData.carriedByBot) continue;
+        const d = Math.hypot(g.position.x - press.x, g.position.z - press.z);
+        if (d < 2.5) {
+          enqueuePress(makeBucketItem(g));
+          scene.remove(g);
+          const idx = floorScrap.indexOf(g);
+          if (idx !== -1) floorScrap.splice(idx, 1);
+          sparks.burst(press.x, 0.85, press.z, 5, 1.6, 0.4, 0x3aa0ff);
+        }
+      }
+    }
+    const pressDur = Math.max(0.95, effectiveSecondsPerPiece() * 1.15);
+    const prevPhase = state.pressPhase;
+    state.pressPhase = (state.pressPhase + dt / pressDur) % 1;
+    if (state.pressPhase < prevPhase) state.pressImpacted = false;
+    if (!state.pressCurrent && state.pressQueue.length > 0 && state.pressPhase < 0.35) {
+      state.pressCurrent = state.pressQueue.shift();
+    }
+    // Vertikale Bewegung: 0..0.55 hochziehen, 0.55..0.72 stampfen, 0.72..1.0 halten & lösen
+    let ramY = 1.95;
+    if (state.pressPhase < 0.55) {
+      ramY = 0.84 + Math.sin((state.pressPhase / 0.55) * (Math.PI / 2)) * 1.18;
+    } else if (state.pressPhase < 0.72) {
+      const k = (state.pressPhase - 0.55) / 0.17;
+      ramY = 2.02 - k * k * 1.18;
+    } else {
+      const k = (state.pressPhase - 0.72) / 0.28;
+      ramY = 0.84 + k * 0.12;
+    }
+    press.ramGroup.position.y = ramY;
+    const squash = Math.max(0.38, Math.min(1, (ramY - 0.62) / 0.52));
+    press.baleMesh.scale.y = squash;
+    press.baleMesh.position.y = 0.56 + 0.24 * squash;
+    press.statusLight.material.emissive.setHex(state.pressCurrent || state.pressQueue.length ? 0xff9a00 : 0x22ff66);
+
+    if (state.pressPhase >= 0.72 && !state.pressImpacted) {
+      state.pressImpacted = true;
+      sparks.burst(press.x, 0.76, press.z, 12, 2.8, 0.52, 0xffc83a);
+      puffs.burst(press.x, 0.66, press.z, 4, 1.0, 0.65, 0x9aa0a8);
+      const pDist = Math.hypot(player.x - press.x, player.z - press.z);
+      playPressImpactSound(pDist);
+      if (pDist < 5.5) addShake(0.03);
+      if (state.pressCurrent) {
+        const item = state.pressCurrent;
+        state.pressCurrent = null;
+        let payout = Math.round(itemBaseValue(item) * stat('valueMult') * 1.25);
+        if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
+          payout = Math.round(payout * (1 + state.combo * stat('comboBonus')));
+          state.comboTimer = 5.0;
+        }
+        state.money += payout;
+        progress.totalEarned = (progress.totalEarned || 0) + payout;
+        const isBtc = !!(item && item.bitcoin);
+        popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
+        pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
+        playPayoutSound(isBtc ? 'bitcoin' : 'normal');
+        if (isBtc) addShake(0.12);
+      }
+    }
+  }
+
   // 7. Schredder (1 oder 2 parallel) + Crit + Ausgabeband
   const activeShredders = stat('shredderCount') >= 2 ? 2 : 1;
+  const pieceTime = effectiveSecondsPerPiece();
   for (let si = 0; si < activeShredders; si++) {
     const sh = shredders[si];
     const slot = shredderSlots[si];
@@ -1213,10 +1677,12 @@ function tick(dt) {
     if (!state[slot.cKey]) {
       if (ownQ.length) {
         state[slot.cKey] = ownQ.shift();
-        state[slot.bKey] = stat('secondsPerPiece');
+        state[slot.bKey] = pieceTime;
+        playShredSound();
       } else if (activeShredders >= 2 && otherQ.length) {
         state[slot.cKey] = otherQ.shift();
-        state[slot.bKey] = stat('secondsPerPiece');
+        state[slot.bKey] = pieceTime;
+        playShredSound();
       }
     }
     if (state[slot.cKey]) {
@@ -1239,15 +1705,18 @@ function tick(dt) {
         g.position.set(sh.x, 0.62, sh.beltZ0 + 0.5);
         g.userData.value = val;
         g.userData.crit = isCrit;
+        g.userData.shiny = !!(item && item.shiny);
         g.userData.bitcoin = !!(item && item.bitcoin);
         scene.add(g);
         state[slot.beltKey].push(g);
         state[slot.cKey] = null;
+        playShredSound();
         if (isCrit) {
           popup(new THREE.Vector3(sh.x, sh.h + 1.1, sh.z), 'CRIT x2!', { color: '#ffd24a' });
           pushMoneyFeed('CRIT x2!', 'crit');
           sparks.burst(sh.x, sh.h + 0.7, sh.z, 14, 3.0, 0.7, 0xffd24a);
-          blip(740, 0.12, 0.12);
+          playPayoutSound('crit');
+          addShake(0.07);
         }
       }
     } else {
@@ -1258,19 +1727,48 @@ function tick(dt) {
 
     for (const g of [...state[slot.beltKey]]) {
       g.position.z += 1.6 * dt;
+      // Schmelzofen veredelt vorbeilaufende Produkte auf Ausgabeband 1
+      if (si === 0 && furnace.root.visible && !g.userData.smelted && g.position.z >= 1.6 && g.position.z <= 2.8) {
+        g.userData.smelted = true;
+        const smMat = smeltedMats[g.userData.kind || 'stahl'];
+        if (smMat) g.traverse((ch) => { if (ch.isMesh) ch.material = smMat; });
+        g.scale.multiplyScalar(1.08);
+        sparks.burst(g.position.x, 0.85, g.position.z, 9, 2.3, 0.55, 0xff6a00);
+        blip(460, 0.06, 0.045);
+      }
       if (g.position.z >= sh.beltZ1 - 0.2) {
         let payout = g.userData.value || 0;
         if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
           payout = Math.round(payout * (1 + state.combo * stat('comboBonus')));
           state.comboTimer = 5.0;
         }
+        const evId = state.event?.id;
+        let hasEventBonus = false;
+        if (evId === 'fieber') {
+          payout = Math.round(payout * 1.15);
+          hasEventBonus = true;
+        } else if ((evId === 'gold' && g.userData.shiny) || (evId === 'krypto' && g.userData.bitcoin)) {
+          hasEventBonus = true;
+        }
         state.money += payout;
+        progress.totalEarned = (progress.totalEarned || 0) + payout;
         const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
         popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
-        const feedKind = g.userData.bitcoin ? 'bitcoin' : (g.userData.crit ? 'crit' : 'normal');
-        const feedLabel = g.userData.bitcoin ? '+$' + payout + ' BITCOIN!' : (g.userData.crit ? '+$' + payout + ' CRIT!' : '+$' + payout);
-        pushMoneyFeed(feedLabel, feedKind);
-        blip(g.userData.crit ? 1040 : 880, 0.1, 0.1);
+        if (g.userData.bitcoin) {
+          pushMoneyFeed(`+$${payout}`, 'normal');
+          pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
+          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+          playPayoutSound('bitcoin');
+          addShake(0.12);
+        } else if (g.userData.crit) {
+          pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
+          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+          playPayoutSound('crit');
+        } else {
+          pushMoneyFeed(`+$${payout}`, 'normal');
+          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+          playPayoutSound('normal');
+        }
         sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
         scene.remove(g);
         state[slot.beltKey].splice(state[slot.beltKey].indexOf(g), 1);
@@ -1288,6 +1786,7 @@ function tick(dt) {
   elevLamp.material.emissive.setHex(state.elevOpen ? 0x22ff66 : 0x331100);
   if (state.phase === 'evening' && player.x < -ROOM.x - 0.3 && Math.abs(player.z) < EL.w / 2) {
     state.phase = 'riding'; state.elevOpen = false; state.rideT = 2.2;
+    updateVacuumAudio(false);
     $('fade').style.opacity = 1;
     blip(110, 1.2, 0.2);
   }
@@ -1315,33 +1814,45 @@ function tick(dt) {
     ? (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : '')
     : tg.kind === 'scrap'
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
-      : state.bucket.length
-        ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
-        : 'Schredder – erst Schrott sammeln';
+      : tg.kind === 'press'
+        ? (state.bucket.length
+          ? (hasVac ? 'Linksklick halten: in Presse schießen (+25%)' : 'Klick: Eimer in Hydraulik-Presse kippen')
+          : 'Hydraulik-Presse – erst Schrott sammeln')
+        : state.bucket.length
+          ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
+          : 'Schredder – erst Schrott sammeln';
 }
 
 // ---------- Skilltree und nächster Tag ----------
 let autoNext = 0;
 function settlePending() {
-  // Alles, was noch in den Schreddern oder auf den Bändern ist, wird sofort ausgezahlt (nichts geht verloren).
+  // Alles, was noch in den Schreddern, der Presse oder auf den Bändern ist, wird sofort ausgezahlt (nichts geht verloren).
   const v = (item) => Math.round(itemBaseValue(item) * stat('valueMult'));
   let sum = 0;
   for (const item of state.queue) sum += v(item);
   for (const item of state.queue2) sum += v(item);
   if (state.current) sum += v(state.current);
   if (state.current2) sum += v(state.current2);
+  for (const item of state.pressQueue) sum += Math.round(v(item) * 1.25);
+  if (state.pressCurrent) sum += Math.round(v(state.pressCurrent) * 1.25);
   for (const g of state.belt) sum += g.userData.value || 0;
   for (const g of state.belt2) sum += g.userData.value || 0;
   state.money += sum;
+  progress.totalEarned = (progress.totalEarned || 0) + sum;
   return sum;
 }
 function openTree() {
   if (state.phase !== 'riding') return;
   state.phase = 'tree';
   mouseDown = false;
+  updateVacuumAudio(false);
   settlePending();
   const rate = stat('interestRate');
-  if (rate > 0) state.money += Math.round(state.money * rate);
+  if (rate > 0) {
+    const interest = Math.round(state.money * rate);
+    state.money += interest;
+    progress.totalEarned = (progress.totalEarned || 0) + interest;
+  }
   const dayDone = progress.day;
   progress.day += 1;               // Tag zählt sofort als geschafft, damit ein Neuladen im Baum keine Punkte doppelt gibt
   progress.money = state.money;
@@ -1357,6 +1868,16 @@ function openTree() {
       clearTimeout(autoNext);
       if (progress.points === 0) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
     },
+    onPrestige() {
+      clearTimeout(autoNext);
+      state.money = 0;
+      state.day = progress.day;
+      state.dayStartMoney = 0;
+      state.bucket.length = 0;
+      state.pressQueue.length = 0;
+      state.pressCurrent = null;
+      syncFactoryUpgrades();
+    },
   });
 }
 function nextDay() {
@@ -1364,9 +1885,12 @@ function nextDay() {
   clearTimeout(autoNext);
   hideTree();
   for (const g of [...floorScrap, ...state.belt, ...state.belt2]) scene.remove(g);
+  for (const p of flyingProjectiles) scene.remove(p.mesh);
+  flyingProjectiles.length = 0;
   floorScrap.length = 0;
   state.belt.length = 0; state.queue.length = 0; state.current = null; state.busy = 0;
   state.belt2.length = 0; state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
+  state.pressQueue.length = 0; state.pressCurrent = null; state.pressPhase = 0; state.pressImpacted = false;
   state.bucket.length = 0;
   state.combo = 0; state.comboTimer = 0;
   for (const bot of bots) {
@@ -1383,7 +1907,11 @@ function nextDay() {
   siren.intensity = 0;
   startDay();
   safeSave();
-  banner('Tag ' + state.day + ' beginnt', 3);
+  if (state.event) {
+    banner(`Tag ${state.day} – ${state.event.icon} ${state.event.name}: ${state.event.desc}`, 4.5);
+  } else {
+    banner('Tag ' + state.day + ' beginnt', 3);
+  }
   try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
   setTimeout(() => { if (!document.pointerLockElement && state.phase === 'day') $('overlay').style.display = 'flex'; }, 400);
 }
@@ -1406,7 +1934,7 @@ requestAnimationFrame(frame);
 
 // Für automatische Tests: Schleife anhalten und von Hand steppen.
 window.__game = {
-  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, bots, renderer,
+  state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades, shredders, furnace, press, bots, renderer, addShake,
   manual(v = true) { manual = v; },
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderer.render(scene, camera); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
@@ -1419,14 +1947,23 @@ if (params.get('tree') === '1') {
   $('overlay').style.display = 'none';
   state.phase = 'tree';
   progress.points = Math.max(progress.points, 12);
-  showTree({ earned: 420, gained: 4, dayDone: progress.day }, { onNext: nextDay });
+  showTree({ earned: 420, gained: 4, dayDone: progress.day }, {
+    onNext: nextDay,
+    onPrestige() {
+      state.money = 0;
+      state.day = progress.day;
+      state.dayStartMoney = 0;
+      syncFactoryUpgrades();
+    },
+  });
 } else if (isDemo) {
   $('overlay').style.display = 'none';
-  for (const id of ['b5', 'b7', 'g5', 'g8', 'r7', 'y2', 'y3', 'y7']) {
+  for (const id of ['b5', 'b7', 'g5', 'g8', 'r4', 'r7', 'r8', 'y2', 'y3', 'y7']) {
     progress.levels[id] = Math.max(progress.levels[id] || 0, 1);
     progress.owned.add(id);
   }
   syncFactoryUpgrades();
+  startDay('krypto');
   state.gateTimer = CONFIG.day.gateOpenSec;
   spawnDelivery();
 }

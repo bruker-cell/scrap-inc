@@ -76,14 +76,29 @@
     transition: transform .35s cubic-bezier(.2,.9,.3,1.2), opacity .35s ease;
     white-space: nowrap;
   }
-  .feed-pill.show { transform: skewX(-7deg) translateY(0) scale(1); opacity: 1; }
+  @keyframes feedPopIn {
+    0% { transform: skewX(-7deg) translateY(10px) scale(.72); opacity: 0; }
+    65% { transform: skewX(-7deg) translateY(-2px) scale(1.08); opacity: 1; }
+    100% { transform: skewX(-7deg) translateY(0) scale(1); opacity: 1; }
+  }
+  .feed-pill.show { animation: feedPopIn .34s cubic-bezier(.2,.9,.3,1.2) forwards; opacity: 1; }
   .feed-pill.hide { transform: skewX(-7deg) translateY(-18px) scale(.95); opacity: 0; }
   .feed-pill.crit { background: #ff9c2a; color: #1a1208; border-color: #fff5c8; }
   .feed-pill.bitcoin { background: linear-gradient(90deg, #ffe259, #ffa71a); color: #1c1200; border-color: #fff; }
+  .feed-pill.event { background: linear-gradient(90deg, #9d5cff, #ff6bd6); color: #fff; border-color: #ffe8ff; text-shadow: 0 1px 0 rgba(0,0,0,.5); }
+  .feed-pill.press { background: #3aa0ff; color: #0c1724; border-color: #d6ecff; }
 
-  /* Oben rechts: Tag & Uhrzeit + rotierende SVG-Sonne */
-  #day {
+  /* Oben rechts: Tag & Uhrzeit + Tages-Event-Badge */
+  #day-wrap {
     top: 16px; right: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    z-index: 5;
+  }
+  #day {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -94,13 +109,25 @@
     padding: 7px 15px;
     transform: skewX(-7deg);
     box-shadow: 0 5px 0 #f27d1a, 0 10px 24px rgba(0,0,0,.45);
-    z-index: 5;
   }
   .day-text { text-align: right; line-height: 1.05; }
   #day-num { display: block; font-size: 12px; letter-spacing: 1.6px; color: #d65a0b; text-transform: uppercase; }
   #clock { display: block; font-size: 26px; font-weight: 900; color: #161a21; }
   .sun-ico { width: 34px; height: 34px; flex: 0 0 auto; animation: spinSun 18s linear infinite; }
   @keyframes spinSun { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  #event-badge {
+    background: #161a21;
+    border: 2.5px solid #ffd24a;
+    border-radius: 9px;
+    padding: 5px 12px;
+    transform: skewX(-7deg);
+    box-shadow: 0 4px 0 #0e1014, 0 8px 18px rgba(0,0,0,.4);
+    text-align: right;
+    line-height: 1.2;
+    color: #fff;
+  }
+  #event-badge .ev-name { display: block; font-size: 13px; color: #ffd24a; }
+  #event-badge .ev-desc { display: block; font-size: 11px; font-weight: 700; color: #c7d2e0; }
 
   /* Unten rechts: Tank-Karte */
   #bucket {
@@ -194,9 +221,13 @@
     #money { font-size: 24px; }
     #combo { font-size: 12px; padding: 3px 8px; }
     .feed-pill { font-size: 12px; padding: 3px 9px; }
-    #day { top: 10px; right: 10px; padding: 5px 10px; gap: 8px; }
+    #day-wrap { top: 10px; right: 10px; gap: 6px; }
+    #day { padding: 5px 10px; gap: 8px; }
     #clock { font-size: 19px; }
     .sun-ico { width: 26px; height: 26px; }
+    #event-badge { padding: 4px 9px; }
+    #event-badge .ev-name { font-size: 11px; }
+    #event-badge .ev-desc { font-size: 10px; }
     #bucket { bottom: 10px; right: 10px; min-width: 162px; padding: 6px 10px 7px; }
     #bcount { font-size: 17px; }
     #bar { height: 12px; }
@@ -219,24 +250,30 @@
   <div id="combo" hidden></div>
   <div id="money-feed"></div>
 </div>
-<div id="day" class="hud">
-  <div class="day-text">
-    <span id="day-num">TAG 1</span>
-    <span id="clock">01:30</span>
+<div id="day-wrap" class="hud">
+  <div id="day">
+    <div class="day-text">
+      <span id="day-num">TAG 1</span>
+      <span id="clock">01:30</span>
+    </div>
+    <svg class="sun-ico" viewBox="0 0 48 48" aria-hidden="true">
+      <g fill="#f27d1a" stroke="#161a21" stroke-width="2">
+        <polygon points="24,2 27,10 21,10"/>
+        <polygon points="24,46 27,38 21,38"/>
+        <polygon points="2,24 10,21 10,27"/>
+        <polygon points="46,24 38,21 38,27"/>
+        <polygon points="8.4,8.4 16,12 12,16"/>
+        <polygon points="39.6,39.6 32,36 36,32"/>
+        <polygon points="39.6,8.4 36,16 32,12"/>
+        <polygon points="8.4,39.6 12,32 16,36"/>
+      </g>
+      <circle cx="24" cy="24" r="10.5" fill="#ffb82e" stroke="#161a21" stroke-width="2.5"/>
+    </svg>
   </div>
-  <svg class="sun-ico" viewBox="0 0 48 48" aria-hidden="true">
-    <g fill="#f27d1a" stroke="#161a21" stroke-width="2">
-      <polygon points="24,2 27,10 21,10"/>
-      <polygon points="24,46 27,38 21,38"/>
-      <polygon points="2,24 10,21 10,27"/>
-      <polygon points="46,24 38,21 38,27"/>
-      <polygon points="8.4,8.4 16,12 12,16"/>
-      <polygon points="39.6,39.6 32,36 36,32"/>
-      <polygon points="39.6,8.4 36,16 32,12"/>
-      <polygon points="8.4,39.6 12,32 16,36"/>
-    </g>
-    <circle cx="24" cy="24" r="10.5" fill="#ffb82e" stroke="#161a21" stroke-width="2.5"/>
-  </svg>
+  <div id="event-badge" hidden>
+    <span class="ev-name" id="ev-name"></span>
+    <span class="ev-desc" id="ev-desc"></span>
+  </div>
 </div>
 <div id="bucket" class="hud">
   <div class="bucket-top">
@@ -262,6 +299,6 @@
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<script type="module" src="./main.js?v=5"></script>
+<script type="module" src="./main.js?v=6"></script>
 </body>
 </html>
