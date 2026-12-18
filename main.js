@@ -703,3 +703,10 @@ window.__game = {
   use: useBucket,
   lookTarget,
 };
+
+if (new URLSearchParams(location.search).get('tree') === '1') {
+  $('overlay').style.display = 'none';
+  state.phase = 'tree';
+  progress.points = Math.max(progress.points, 12);
+  showTree({ earned: 420, gained: 4, dayDone: progress.day }, { onNext: nextDay });
+}

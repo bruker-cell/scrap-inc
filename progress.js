@@ -1,17 +1,38 @@
-// Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skills. Speichern im Browser (localStorage).
+// Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
 import { CONFIG, SKILLS } from './config.js';
 
 const KEY = 'schrottwerk-save-v1';
-export const progress = { money: 0, day: 1, points: 0, owned: new Set() };
+export const progress = {
+  money: 0,
+  day: 1,
+  points: 0,
+  levels: { k0: 1 },
+  owned: new Set(['k0']), // Kompatibilität
+};
+
+function syncOwned() {
+  progress.owned = new Set(Object.keys(progress.levels).filter((id) => progress.levels[id] > 0));
+}
 
 export function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.v === 1) {
+    if (d && (d.v === 1 || d.v === 2)) {
       progress.money = d.money | 0;
       progress.day = Math.max(1, d.day | 0);
       progress.points = Math.max(0, d.points | 0);
-      progress.owned = new Set((d.owned || []).filter((id) => SKILLS.some((s) => s.id === id)));
+      progress.levels = { k0: 1 };
+      if (d.levels && typeof d.levels === 'object') {
+        for (const [id, lvl] of Object.entries(d.levels)) {
+          const s = SKILLS.find((k) => k.id === id);
+          if (s && lvl > 0) progress.levels[id] = Math.min(s.max || 1, lvl | 0);
+        }
+      } else if (Array.isArray(d.owned)) {
+        for (const id of d.owned) {
+          if (SKILLS.some((s) => s.id === id)) progress.levels[id] = 1;
+        }
+      }
+      syncOwned();
     }
   } catch (e) { /* kein Speicherstand oder Speicher gesperrt: neu anfangen */ }
 }
@@ -19,7 +40,11 @@ export function load() {
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
-      v: 1, money: progress.money, day: progress.day, points: progress.points, owned: [...progress.owned],
+      v: 2,
+      money: progress.money,
+      day: progress.day,
+      points: progress.points,
+      levels: progress.levels,
     }));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
 }
@@ -37,28 +62,60 @@ const base = () => ({
   deliveries: CONFIG.day.deliveries,
   pieces: CONFIG.day.piecesPerDelivery,
   dayLength: CONFIG.day.lengthSec,
+  magnetRadius: 0,
+  vacuumPower: 0,
+  critChance: 0,
+  shinyChance: 0,
+  comboBonus: 0,
+  interestRate: 0,
+  bitcoinChance: 0,
+  conveyorSpeed: 0,
+  botCount: 0,
+  shredderCount: 1,
 });
 
-/** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skills. */
+export function levelOf(id) {
+  return progress.levels[id] || 0;
+}
+
+export function maxLevelOf(s) {
+  return s.max || 1;
+}
+
+export function costOf(s) {
+  const lvl = levelOf(s.id);
+  return (s.cost || 0) + lvl * (s.costStep || 0);
+}
+
+export function isUnlocked(s) {
+  return s.req.every((r) => levelOf(r) > 0);
+}
+
+/** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen. */
 export function stat(name) {
   let add = 0, mul = 1;
   for (const s of SKILLS) {
-    if (!progress.owned.has(s.id) || s.effect.stat !== name) continue;
-    add += s.effect.add || 0;
-    mul *= s.effect.mul || 1;
+    const lvl = levelOf(s.id);
+    if (!lvl || !s.effect || s.effect.stat !== name) continue;
+    if (s.effect.add) add += s.effect.add * lvl;
+    if (s.effect.mul) mul *= Math.pow(s.effect.mul, lvl);
   }
-  return (base()[name] + add) * mul;
+  return ((base()[name] || 0) + add) * mul;
 }
 
 export function canBuy(id) {
   const s = SKILLS.find((k) => k.id === id);
-  return !!s && !progress.owned.has(id) && progress.points >= s.cost && s.req.every((r) => progress.owned.has(r));
+  if (!s) return false;
+  const lvl = levelOf(id);
+  return lvl < maxLevelOf(s) && progress.points >= costOf(s) && isUnlocked(s);
 }
 
 export function buy(id) {
   if (!canBuy(id)) return false;
-  progress.points -= SKILLS.find((k) => k.id === id).cost;
-  progress.owned.add(id);
+  const s = SKILLS.find((k) => k.id === id);
+  progress.points -= costOf(s);
+  progress.levels[id] = levelOf(id) + 1;
+  syncOwned();
   save();
   return true;
 }

@@ -1,78 +1,333 @@
-// Skilltree-Oberfläche (HTML). Öffnet sich automatisch im Aufzug.
-import { SKILLS, BRANCHES } from './config.js';
-import { progress, canBuy, buy } from './progress.js';
+// Skilltree-Oberfläche (HTML) im Blueprint-Stil mit Pan, Zoom, Stufen-Knoten und Meilenstein-Rauten.
+import { SKILLS, BRANCHES, TREE_SIZE } from './config.js';
+import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy } from './progress.js';
 
 const css = `
-#tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff}
-#tree .panel{position:relative;width:min(96vw,1000px);height:min(92vh,640px);background:#0f3a22;border:8px solid #f08a24;border-radius:22px;box-shadow:0 0 0 4px #0008}
-#tree svg{position:absolute;inset:0;width:100%;height:100%}
-#tree .head{position:absolute;left:18px;top:10px;font-size:22px;font-weight:800;text-shadow:0 2px 0 #000}
-#tree .head b{color:#ffd24a}
-#tree .node{position:absolute;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;border:4px solid var(--c);background:#10281c;display:flex;align-items:center;justify-content:center;font-size:28px;cursor:pointer;opacity:.45;transition:transform .1s}
-#tree .node.avail{opacity:1;box-shadow:0 0 14px var(--c)}
-#tree .node.owned{opacity:1;background:var(--c)}
-#tree .node:hover{transform:scale(1.12)}
-#tree .info{position:absolute;left:18px;bottom:14px;right:220px;font-size:18px;min-height:48px;text-shadow:0 2px 0 #000}
-#tree button{position:absolute;right:16px;bottom:14px;background:#f08a24;color:#1b1b1b;border:0;border-radius:10px;padding:12px 18px;font-size:18px;font-weight:900;cursor:pointer;transform:skewX(-8deg)}
-#tree .lbl{position:absolute;transform:translateX(-50%);font-weight:800;font-size:15px;top:58px;text-shadow:0 2px 0 #000}
+#tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff;user-select:none}
+#tree[hidden]{display:none!important}
+#tree .panel{position:relative;width:min(97vw,1160px);height:min(93vh,720px);background:#0c351e;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px),radial-gradient(circle at 50% 50%,rgba(45,150,85,.18),transparent 70%);background-size:40px 40px,40px 40px,100% 100%;border:7px solid #f08a24;border-radius:20px;box-shadow:0 0 0 4px #141414,0 24px 60px rgba(0,0,0,.7);overflow:hidden}
+#tree .viewport{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none}
+#tree .viewport.dragging{cursor:grabbing}
+#tree .world{position:absolute;left:0;top:0;width:${TREE_SIZE.width}px;height:${TREE_SIZE.height}px;transform-origin:0 0}
+#tree svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#tree .watermark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:150px;font-weight:900;letter-spacing:14px;color:rgba(255,255,255,.035);pointer-events:none;white-space:nowrap}
+#tree .branch-lbl{position:absolute;transform:translate(-50%,-50%);font-size:18px;font-weight:900;letter-spacing:1px;text-transform:uppercase;text-shadow:0 2px 0 #000;pointer-events:none;padding:4px 10px;border-radius:8px;background:rgba(10,32,18,.75);border:2px solid currentColor}
+
+#tree .node{position:absolute;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;border:4px solid var(--c);background:#10281c;display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:.42;transition:transform .12s,box-shadow .15s,opacity .15s;box-shadow:0 4px 0 rgba(0,0,0,.5)}
+#tree .node .ico{font-size:27px;line-height:1;pointer-events:none}
+#tree .node .lvl{position:absolute;right:-6px;bottom:-6px;background:#141a16;border:2px solid var(--c);color:#fff;font-size:11px;font-weight:900;padding:1px 5px;border-radius:10px;line-height:1.2}
+#tree .node.diamond{width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:14px;transform:rotate(45deg);border-width:5px}
+#tree .node.diamond .ico{transform:rotate(-45deg);font-size:30px}
+#tree .node.diamond .lvl{transform:rotate(-45deg);right:-8px;bottom:-8px}
+#tree .node.avail{opacity:1;box-shadow:0 0 18px var(--c),0 4px 0 rgba(0,0,0,.5);animation:pulseNode 1.8s infinite}
+#tree .node.owned{opacity:1;background:color-mix(in srgb,var(--c) 35%,#10281c)}
+#tree .node.maxed{opacity:1;background:var(--c);box-shadow:0 0 22px var(--c),0 4px 0 rgba(0,0,0,.6)}
+#tree .node.maxed .lvl{background:#ffd24a;color:#1b1b1b;border-color:#1b1b1b}
+#tree .node.selected{outline:3px solid #fff;outline-offset:4px;z-index:5}
+#tree .node:hover{transform:scale(1.12);z-index:6}
+#tree .node.diamond:hover{transform:rotate(45deg) scale(1.12)}
+@keyframes pulseNode{0%,100%{box-shadow:0 0 12px var(--c),0 4px 0 rgba(0,0,0,.5)}50%{box-shadow:0 0 24px var(--c),0 4px 0 rgba(0,0,0,.5)}}
+
+#tree .topbar{position:absolute;left:12px;right:12px;top:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;pointer-events:none;z-index:10}
+#tree .statcard{pointer-events:auto;background:#1a221d;border:3px solid #f08a24;border-radius:10px;padding:7px 14px;transform:skewX(-7deg);box-shadow:0 4px 0 rgba(0,0,0,.55);font-size:15px;font-weight:800;line-height:1.25}
+#tree .statcard b{color:#ffd24a}
+#tree .titlecard{pointer-events:auto;background:#f5f2e8;color:#1b1b1b;border:3px solid #1b1b1b;border-radius:10px;padding:6px 22px;transform:skewX(-7deg);font-size:20px;font-weight:900;letter-spacing:1.5px;box-shadow:0 4px 0 #f08a24}
+#tree .zoombar{pointer-events:auto;display:flex;gap:6px}
+#tree .zbtn{width:36px;height:36px;border-radius:8px;border:2px solid #f08a24;background:#1a221d;color:#fff;font-size:18px;font-weight:900;cursor:pointer}
+#tree .zbtn:hover{background:#29352d}
+
+#tree .bottombar{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;pointer-events:none;z-index:10}
+#tree .info{pointer-events:auto;flex:1;max-width:640px;background:rgba(12,24,17,.92);border:3px solid #2d5a3f;border-radius:12px;padding:10px 14px;font-size:15px;line-height:1.35;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+#tree .info b{color:#ffd24a;font-size:16px}
+#tree .actions{pointer-events:auto;display:flex;gap:8px;align-items:center}
+#tree .buybtn{display:none;background:#5fd16a;color:#111;border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #1f6b29}
+#tree .nextbtn{background:#f08a24;color:#1b1b1b;border:0;border-radius:10px;padding:12px 18px;font-size:17px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #944d0a}
+#tree .nextbtn:hover{filter:brightness(1.08)}
+
+@media (max-width:640px){
+  #tree .panel{width:98vw;height:95vh;border-width:5px;border-radius:14px}
+  #tree .titlecard{display:none}
+  #tree .statcard{font-size:13px;padding:6px 10px}
+  #tree .bottombar{flex-direction:column;align-items:stretch;gap:8px}
+  #tree .info{font-size:13px;padding:8px 10px;max-width:none}
+  #tree .actions{justify-content:flex-end}
+  #tree .buybtn,#tree .nextbtn{padding:10px 13px;font-size:14px}
+}
 `;
+
 const style = document.createElement('style');
 style.textContent = css;
 document.head.appendChild(style);
 
 const root = document.createElement('div');
 root.id = 'tree';
-root.innerHTML = '<div class="panel"><svg viewBox="0 0 100 100" preserveAspectRatio="none"></svg><div class="head"></div><div class="info"></div><button>NÄCHSTER TAG (Leertaste)</button></div>';
+root.innerHTML = `
+  <div class="panel">
+    <div class="topbar">
+      <div class="statcard"></div>
+      <div class="titlecard">SKILL TREE</div>
+      <div class="zoombar">
+        <button class="zbtn" data-z="-" title="Rauszoomen">−</button>
+        <button class="zbtn" data-z="0" title="Zentrieren">⌖</button>
+        <button class="zbtn" data-z="+" title="Reinzoomen">+</button>
+      </div>
+    </div>
+    <div class="viewport">
+      <div class="world">
+        <div class="watermark">SCHROTTWERK</div>
+        <svg viewBox="0 0 ${TREE_SIZE.width} ${TREE_SIZE.height}"></svg>
+      </div>
+    </div>
+    <div class="bottombar">
+      <div class="info"></div>
+      <div class="actions">
+        <button class="buybtn">KAUFEN</button>
+        <button class="nextbtn">NÄCHSTER TAG (Leertaste)</button>
+      </div>
+    </div>
+  </div>
+`;
 document.body.appendChild(root);
-const panel = root.querySelector('.panel'), svg = root.querySelector('svg'), head = root.querySelector('.head'), info = root.querySelector('.info'), btn = root.querySelector('button');
 
-let onNext = () => {}, onBought = () => {}, extra = {};
+const panel = root.querySelector('.panel');
+const viewport = root.querySelector('.viewport');
+const world = root.querySelector('.world');
+const svg = root.querySelector('svg');
+const statcard = root.querySelector('.statcard');
+const info = root.querySelector('.info');
+const buybtn = root.querySelector('.buybtn');
+const nextbtn = root.querySelector('.nextbtn');
+
+let onNext = () => {};
+let onBought = () => {};
+let extra = {};
+let selectedId = 'k0';
+
 const nodes = {};
+const lines = [];
+const view = { x: 0, y: 0, scale: 0.72 };
 
-for (const [key, b] of Object.entries(BRANCHES)) {
-  const first = SKILLS.find((s) => s.branch === key && !s.req.length);
-  const l = document.createElement('div');
-  l.className = 'lbl'; l.style.left = first.x + '%'; l.style.top = '11%'; l.style.color = b.color; l.textContent = b.name;
-  l.style.position = 'absolute'; panel.appendChild(l);
+function applyTransform() {
+  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
 }
+
+function centerView() {
+  const rect = viewport.getBoundingClientRect();
+  const fit = Math.min((rect.width || 900) / TREE_SIZE.width, (rect.height || 600) / TREE_SIZE.height);
+  view.scale = Math.max(0.42, Math.min(0.95, fit * 1.15));
+  view.x = (rect.width || 900) / 2 - (TREE_SIZE.width / 2) * view.scale;
+  view.y = (rect.height || 600) / 2 - (TREE_SIZE.height / 2) * view.scale;
+  applyTransform();
+}
+
+// Ast-Überschriften im Baum platzieren
+const branchSpots = {
+  blau:  { x: 370,  y: 260 },
+  rot:   { x: 1630, y: 260 },
+  gruen: { x: 1000, y: 95 },
+  gelb:  { x: 1000, y: 1360 },
+};
+for (const [key, pos] of Object.entries(branchSpots)) {
+  const b = BRANCHES[key];
+  const l = document.createElement('div');
+  l.className = 'branch-lbl';
+  l.style.left = pos.x + 'px';
+  l.style.top = pos.y + 'px';
+  l.style.color = b.color;
+  l.textContent = b.name;
+  world.appendChild(l);
+}
+
+// Verbindungslinien zwischen Knoten
 for (const s of SKILLS) {
   for (const r of s.req) {
     const p = SKILLS.find((k) => k.id === r);
+    if (!p) continue;
     const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    ln.setAttribute('x1', p.x); ln.setAttribute('y1', p.y); ln.setAttribute('x2', s.x); ln.setAttribute('y2', s.y);
-    ln.setAttribute('stroke', BRANCHES[s.branch].color); ln.setAttribute('stroke-width', 3);
-    ln.setAttribute('vector-effect', 'non-scaling-stroke'); ln.setAttribute('opacity', 0.7);
+    ln.setAttribute('x1', p.x);
+    ln.setAttribute('y1', p.y);
+    ln.setAttribute('x2', s.x);
+    ln.setAttribute('y2', s.y);
+    ln.setAttribute('stroke', BRANCHES[s.branch].color);
+    ln.setAttribute('stroke-width', '5');
+    ln.setAttribute('stroke-linecap', 'round');
     svg.appendChild(ln);
+    lines.push({ ln, from: p.id, to: s.id });
   }
 }
+
+// Knoten erzeugen
 for (const s of SKILLS) {
   const n = document.createElement('div');
-  n.className = 'node'; n.textContent = s.icon;
-  n.style.left = s.x + '%'; n.style.top = s.y + '%'; n.style.setProperty('--c', BRANCHES[s.branch].color);
-  n.addEventListener('mouseenter', () => describe(s));
-  n.addEventListener('click', () => {
+  n.className = 'node' + (s.shape === 'diamond' ? ' diamond' : '');
+  n.style.left = s.x + 'px';
+  n.style.top = s.y + 'px';
+  n.style.setProperty('--c', BRANCHES[s.branch].color);
+  n.innerHTML = `<span class="ico">${s.icon}</span><span class="lvl"></span>`;
+  n.addEventListener('mouseenter', () => {
+    selectedId = s.id;
     describe(s);
-    if (buy(s.id)) { refresh(); onBought(); }
+    updateSelection();
   });
-  panel.appendChild(n);
+  n.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (dragMoved) return;
+    if (selectedId === s.id || matchMedia('(pointer:fine)').matches) {
+      if (buy(s.id)) {
+        refresh();
+        onBought();
+      }
+    }
+    selectedId = s.id;
+    describe(s);
+    updateSelection();
+  });
+  world.appendChild(n);
   nodes[s.id] = n;
 }
 
+function updateSelection() {
+  for (const s of SKILLS) nodes[s.id].classList.toggle('selected', s.id === selectedId);
+  const sel = SKILLS.find((s) => s.id === selectedId);
+  if (sel && canBuy(sel.id)) {
+    buybtn.style.display = 'inline-block';
+    buybtn.textContent = `KAUFEN (${costOf(sel)} Pkt)`;
+  } else {
+    buybtn.style.display = 'none';
+  }
+}
+
 function describe(s) {
-  const st = progress.owned.has(s.id) ? 'gekauft' : canBuy(s.id) ? 'Klick zum Kaufen' : s.req.some((r) => !progress.owned.has(r)) ? 'noch gesperrt' : 'zu wenig Punkte';
-  info.innerHTML = `<b>${s.name}</b> – ${s.desc}<br>Kosten: ${s.cost} Punkt${s.cost > 1 ? 'e' : ''} (${st})`;
+  const lvl = levelOf(s.id);
+  const max = maxLevelOf(s);
+  const cost = costOf(s);
+  let status = '';
+  if (lvl >= max) status = 'Maximalstufe erreicht';
+  else if (!isUnlocked(s)) status = 'Vorherigen Knoten freischalten';
+  else if (progress.points < cost) status = `Noch ${cost - progress.points} Punkt(e) nötig`;
+  else status = 'Klick zum Kaufen';
+
+  const lvlTxt = max > 1 ? ` · Stufe ${lvl}/${max}` : (lvl > 0 ? ' · Aktiv' : '');
+  const costTxt = lvl >= max ? '' : `Kosten: ${cost} Punkt${cost !== 1 ? 'e' : ''} · `;
+  info.innerHTML = `<b>${s.icon} ${s.name}${lvlTxt}</b><br>${s.desc}<br><span style="color:#ffd24a">${costTxt}${status}</span>`;
 }
+
 export function refresh() {
-  for (const s of SKILLS) nodes[s.id].className = 'node' + (progress.owned.has(s.id) ? ' owned' : canBuy(s.id) ? ' avail' : '');
-  head.innerHTML = `Tag ${extra.dayDone ?? progress.day} geschafft · Verdient: <b>$${extra.earned ?? 0}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0} heute)`;
+  for (const s of SKILLS) {
+    const lvl = levelOf(s.id);
+    const max = maxLevelOf(s);
+    const el = nodes[s.id];
+    el.className = 'node' + (s.shape === 'diamond' ? ' diamond' : '')
+      + (lvl >= max ? ' maxed' : lvl > 0 ? ' owned' : canBuy(s.id) ? ' avail' : '')
+      + (s.id === selectedId ? ' selected' : '');
+    const badge = el.querySelector('.lvl');
+    if (max > 1) {
+      badge.style.display = 'block';
+      badge.textContent = `${lvl}/${max}`;
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+  for (const item of lines) {
+    const active = levelOf(item.from) > 0 && levelOf(item.to) > 0;
+    const ready = levelOf(item.from) > 0;
+    item.ln.setAttribute('opacity', active ? '0.95' : ready ? '0.45' : '0.16');
+    item.ln.setAttribute('stroke-width', active ? '6' : '4');
+  }
+  const boughtCount = SKILLS.filter((s) => levelOf(s.id) > 0).length;
+  statcard.innerHTML = `Tag ${extra.dayDone ?? progress.day} · Verdient: <b>$${extra.earned ?? 0}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0}) · Skills: <b>${boughtCount}/${SKILLS.length}</b>`;
+  const sel = SKILLS.find((s) => s.id === selectedId);
+  if (sel) describe(sel);
+  updateSelection();
 }
+
 export function showTree(info_, handlers) {
-  extra = info_; onNext = handlers.onNext; onBought = handlers.onBought || (() => {});
-  info.textContent = 'Tipp: Mit der Maus über einen Skill fahren zeigt seine Wirkung.';
-  refresh();
+  extra = info_;
+  onNext = handlers.onNext;
+  onBought = handlers.onBought || (() => {});
   root.style.display = 'flex';
+  centerView();
+  refresh();
 }
-export function hideTree() { root.style.display = 'none'; }
-export function treeOpen() { return root.style.display === 'flex'; }
-btn.addEventListener('click', () => onNext());
-addEventListener('keydown', (e) => { if (e.code === 'Space' && treeOpen()) { e.preventDefault(); onNext(); } });
+
+export function hideTree() {
+  root.style.display = 'none';
+}
+
+export function treeOpen() {
+  return root.style.display === 'flex';
+}
+
+// Pan & Zoom
+let dragging = false;
+let dragMoved = false;
+let startX = 0;
+let startY = 0;
+
+viewport.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.node')) return;
+  dragging = true;
+  dragMoved = false;
+  startX = e.clientX - view.x;
+  startY = e.clientY - view.y;
+  viewport.classList.add('dragging');
+});
+
+addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const nx = e.clientX - startX;
+  const ny = e.clientY - startY;
+  if (Math.hypot(nx - view.x, ny - view.y) > 6) dragMoved = true;
+  view.x = nx;
+  view.y = ny;
+  applyTransform();
+});
+
+addEventListener('pointerup', () => {
+  dragging = false;
+  viewport.classList.remove('dragging');
+});
+
+viewport.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const rect = viewport.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const nextScale = Math.max(0.35, Math.min(1.65, view.scale * factor));
+  view.x = mx - (mx - view.x) * (nextScale / view.scale);
+  view.y = my - (my - view.y) * (nextScale / view.scale);
+  view.scale = nextScale;
+  applyTransform();
+}, { passive: false });
+
+panel.querySelectorAll('.zbtn').forEach((b) => {
+  b.addEventListener('click', () => {
+    const z = b.dataset.z;
+    if (z === '0') { centerView(); return; }
+    const rect = viewport.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const factor = z === '+' ? 1.2 : 0.82;
+    const nextScale = Math.max(0.35, Math.min(1.65, view.scale * factor));
+    view.x = cx - (cx - view.x) * (nextScale / view.scale);
+    view.y = cy - (cy - view.y) * (nextScale / view.scale);
+    view.scale = nextScale;
+    applyTransform();
+  });
+});
+
+buybtn.addEventListener('click', () => {
+  if (selectedId && buy(selectedId)) {
+    refresh();
+    onBought();
+  }
+});
+
+nextbtn.addEventListener('click', () => onNext());
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && treeOpen()) {
+    e.preventDefault();
+    onNext();
+  }
+});
