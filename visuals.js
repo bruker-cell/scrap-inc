@@ -624,16 +624,19 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const ringGeo = new THREE.TorusGeometry(0.43, 0.025, 6, 16);
   const barrelRingMat = mat(0x1c1c1c, 0.5, 0.6);
   const barrels = [[-10.4, 12.6, 0xc4412a], [-9.3, 12.9, 0x2f6fb5], [-10.1, 11.5, 0xf5c518], [10.8, 13, 0xc4412a], [10.9, 11.8, 0x3fa56a], [-10.6, -12.5, 0x2f6fb5], [-9.5, -12.8, 0xc4412a]];
+  const procBarrels = [];
   for (const [x, z, col] of barrels) {
     const b = add(new THREE.Mesh(barrelGeo, mat(col, 0.45, 0.5)));
     b.position.set(x, 0.55, z);
     for (const y of [-0.3, 0.3]) { const r = add(new THREE.Mesh(ringGeo, barrelRingMat), false); r.rotation.x = Math.PI / 2; r.position.set(0, y, 0); b.add(r); }
     addContactShadow(scene, x, z, 1.35, 1.35, 0.36);
     colliders.push({ x0: x - 0.55, x1: x + 0.55, z0: z - 0.55, z1: z + 0.55 });
+    procBarrels.push(b);
   }
   // Kisten
   const crateMat = new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85 });
   const crates = [[-10.5, -10.3, 1.2, 0], [-10.4, -10.4, 1.0, 1.2], [10.4, -12.5, 1.3, 0], [8.8, -13.2, 1.0, 0]];
+  const procCrates = [];
   for (const [x, z, s, y] of crates) {
     const m = add(new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat));
     m.position.set(x, y + s / 2, z);
@@ -642,7 +645,14 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
       addContactShadow(scene, x, z, s * 1.45, s * 1.45, 0.38);
       colliders.push({ x0: x - s / 2 - 0.1, x1: x + s / 2 + 0.1, z0: z - s / 2 - 0.1, z1: z + s / 2 + 0.1 });
     }
+    procCrates.push(m);
   }
+  scene.userData.procProps = {
+    barrels: procBarrels,
+    barrelSpots: barrels.map(([x, z, color]) => ({ x, z, color })),
+    crates: procCrates,
+    crateSpots: crates.map(([x, z, s, y]) => ({ x, z, s, y })),
+  };
 
   // Dicke blaue Industrie-Rohre mit leuchtenden Cyan/Weiß-LED-Ringen (wiederverwendete Geometrien & Materialien)
   const bluePipeMat = mat(0x1d72cc, 0.32, 0.45);

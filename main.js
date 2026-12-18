@@ -295,6 +295,251 @@ function syncTierTheme() {
 }
 syncTierTheme();
 
+// ---------- CC0-1.0 Low-Poly Deko-Props (Kenney, per InstancedMesh für niedrige Draw Calls) ----------
+const cc0Colliders = [];
+const cc0Props = { loaded: [], failed: [], robotArms: [] };
+const cc0Dummy = new THREE.Object3D();
+
+function makeInstancedFromGltf(gltf, specs, { castShadow = true, receiveShadow = true, tintColors = null, emissiveBoost = null } = {}) {
+  let firstMesh = null;
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((ch) => { if (!firstMesh && ch.isMesh) firstMesh = ch; });
+  if (!firstMesh || !specs.length) return null;
+
+  const geo = firstMesh.geometry.clone();
+  // Lokale Node-Transformation (z. B. Rotation/Offset aus Blender-Export) einbacken
+  geo.applyMatrix4(firstMesh.matrixWorld);
+  const srcMat = Array.isArray(firstMesh.material) ? firstMesh.material[0] : firstMesh.material;
+  const mat = srcMat && srcMat.isMeshStandardMaterial ? srcMat.clone() : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  mat.vertexColors = Boolean(geo.attributes.color);
+  if (emissiveBoost) {
+    mat.emissive = new THREE.Color(emissiveBoost.color);
+    mat.emissiveIntensity = emissiveBoost.intensity;
+  }
+  applyStylizedRim(mat, RIM_OPTS);
+
+  const im = new THREE.InstancedMesh(geo, mat, specs.length);
+  im.castShadow = castShadow;
+  im.receiveShadow = receiveShadow;
+  specs.forEach((s, i) => {
+    cc0Dummy.position.set(s.x || 0, s.y || 0, s.z || 0);
+    cc0Dummy.rotation.set(s.rx || 0, s.ry || 0, s.rz || 0);
+    const sx = s.sx ?? s.s ?? 1;
+    const sy = s.sy ?? s.s ?? 1;
+    const sz = s.sz ?? s.s ?? 1;
+    cc0Dummy.scale.set(sx, sy, sz);
+    cc0Dummy.updateMatrix();
+    im.setMatrixAt(i, cc0Dummy.matrix);
+    if (tintColors && tintColors[i] !== undefined) {
+      im.setColorAt(i, new THREE.Color(tintColors[i]));
+    }
+  });
+  im.instanceMatrix.needsUpdate = true;
+  if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  im.computeBoundingSphere();
+  scene.add(im);
+  return im;
+}
+
+function loadCc0Gltf(name, onOk) {
+  const url = `./assets/models/cc0/${name}.glb`;
+  try {
+    gltfLoader.load(
+      url,
+      (gltf) => {
+        try {
+          onOk(gltf);
+          cc0Props.loaded.push(name);
+        } catch (err) {
+          cc0Props.failed.push(name);
+        }
+      },
+      undefined,
+      () => {
+        cc0Props.failed.push(name);
+      }
+    );
+  } catch (err) {
+    cc0Props.failed.push(name);
+  }
+}
+
+(function initCc0Props() {
+  const proc = scene.userData.procProps || { barrels: [], barrelSpots: [], crates: [], crateSpots: [] };
+
+  // 1. Ölfässer (ersetzt 7 prozedurale Fässer = -20 Draw Calls + 3 extra Fässer in 1 InstancedMesh)
+  const extraBarrels = [
+    { x: -10.9, z: -6.2, ry: 0.4 },
+    { x: 4.3, z: -13.9, ry: 1.2 },
+    { x: -4.2, z: -13.9, ry: -0.7 },
+  ];
+  const allBarrels = [
+    ...proc.barrelSpots.map((b, i) => ({ x: b.x, y: 0, z: b.z, ry: (i * 1.1) % (Math.PI * 2), s: 1.0 })),
+    ...extraBarrels.map((b) => ({ x: b.x, y: 0, z: b.z, ry: b.ry, s: 1.0 })),
+  ];
+  loadCc0Gltf('barrel_oil', (gltf) => {
+    const im = makeInstancedFromGltf(gltf, allBarrels);
+    if (im) {
+      for (const m of proc.barrels) m.visible = false;
+      for (const b of extraBarrels) cc0Colliders.push({ x0: b.x - 0.46, x1: b.x + 0.46, z0: b.z - 0.46, z1: b.z + 0.46 });
+    }
+  });
+
+  // 2. Offene Fässer (3× an Ecken gruppiert, 1 InstancedMesh)
+  const openBarrels = [
+    { x: -10.8, y: 0, z: 10.7, ry: 0.6 },
+    { x: 10.9, y: 0, z: 10.7, ry: -0.8 },
+    { x: -9.2, y: 0, z: -13.8, ry: 1.5 },
+  ];
+  loadCc0Gltf('barrel_open', (gltf) => {
+    if (makeInstancedFromGltf(gltf, openBarrels)) {
+      for (const b of openBarrels) cc0Colliders.push({ x0: b.x - 0.45, x1: b.x + 0.45, z0: b.z - 0.45, z1: b.z + 0.45 });
+    }
+  });
+
+  // 3. Industrie-Kisten (ersetzt 4 prozedurale Kisten in 1 InstancedMesh)
+  const crateSpecs = proc.crateSpots.map((c, i) => ({
+    x: c.x, y: c.y, z: c.z, ry: (i % 2 === 0 ? 0.14 : -0.12), s: (c.s || 1.15) / 1.15,
+  }));
+  loadCc0Gltf('crate_industrial', (gltf) => {
+    if (crateSpecs.length && makeInstancedFromGltf(gltf, crateSpecs)) {
+      for (const m of proc.crates) m.visible = false;
+    }
+  });
+
+  // 4. Paletten (4× als Basis unter Frachtkisten, 1 InstancedMesh)
+  const pallets = [
+    { x: 4.8, y: 0, z: -12.6, ry: 0.05 },
+    { x: -5.3, y: 0, z: -12.6, ry: -0.06 },
+    { x: -10.6, y: 0, z: 6.8, ry: 0.02 },
+    { x: 10.6, y: 0, z: 7.6, ry: -0.04 },
+  ];
+  loadCc0Gltf('pallet', (gltf) => {
+    makeInstancedFromGltf(gltf, pallets, { castShadow: false });
+  });
+
+  // 5. Orange Frachtkisten (5× auf Paletten, 1 InstancedMesh)
+  const cargoBoxes = [
+    { x: 4.8, y: 0.18, z: -12.6, ry: 0.12, s: 0.72 },
+    { x: -5.3, y: 0.18, z: -12.6, ry: -0.15, s: 0.74 },
+    { x: -5.3, y: 0.18 + 0.78 * 0.74, z: -12.6, ry: 0.28, s: 0.64 },
+    { x: -10.6, y: 0.18, z: 6.8, ry: 0.06, s: 0.70 },
+    { x: 10.6, y: 0.18, z: 7.6, ry: -0.12, s: 0.70 },
+  ];
+  loadCc0Gltf('box_cargo', (gltf) => {
+    if (makeInstancedFromGltf(gltf, cargoBoxes)) {
+      for (const p of pallets) cc0Colliders.push({ x0: p.x - 0.68, x1: p.x + 0.68, z0: p.z - 0.68, z1: p.z + 0.68 });
+    }
+  });
+
+  // 6. Orange Warnleuchten-Pfosten (4× am Tor, Presse & Aufzug, 1 InstancedMesh)
+  const beacons = [
+    { x: -3.55, y: 0, z: -14.1, ry: 0 },
+    { x: 3.55, y: 0, z: -14.1, ry: 0 },
+    { x: -6.45, y: 0, z: -5.6, ry: 0.3 },
+    { x: -11.0, y: 0, z: 2.35, ry: 0 },
+  ];
+  loadCc0Gltf('warning_beacon', (gltf) => {
+    makeInstancedFromGltf(gltf, beacons, { emissiveBoost: { color: 0xff7b18, intensity: 0.32 } });
+  });
+
+  // 7. Gefüllte Schrott-Mulden (2× an der Westwand, 1 InstancedMesh)
+  const skips = [
+    { x: -10.75, y: 0, z: -4.3, ry: 0 },
+    { x: -10.75, y: 0, z: 9.2, ry: 0 },
+  ];
+  loadCc0Gltf('skip_scrap', (gltf) => {
+    if (makeInstancedFromGltf(gltf, skips)) {
+      for (const sk of skips) {
+        addContactShadow(scene, sk.x, sk.z, 1.85, 2.55, 0.42);
+        cc0Colliders.push({ x0: sk.x - 0.65, x1: sk.x + 0.65, z0: sk.z - 1.05, z1: sk.z + 1.05 });
+      }
+    }
+  });
+
+  // 8. Große Ventil-Rohre (3× an den Wänden bei Maschinen, 1 InstancedMesh)
+  const valvePipes = [
+    { x: -8.2, y: 0, z: 14.0, ry: 0, s: 0.85 },
+    { x: 11.15, y: 0, z: -10.4, ry: Math.PI / 2, s: 0.85 },
+    { x: 11.15, y: 0, z: 5.4, ry: Math.PI / 2, s: 0.85 },
+  ];
+  loadCc0Gltf('pipe_valve', (gltf) => {
+    makeInstancedFromGltf(gltf, valvePipes);
+  });
+
+  // 9. Schaltpult-Terminals (2× an Nord- & Westwand, 1 InstancedMesh)
+  const terminals = [
+    { x: -8.0, y: 0, z: -13.9, ry: 0, s: 0.78 },
+    { x: -10.85, y: 0, z: 4.3, ry: Math.PI / 2, s: 0.78 },
+  ];
+  loadCc0Gltf('control_terminal', (gltf) => {
+    if (makeInstancedFromGltf(gltf, terminals)) {
+      addContactShadow(scene, -8.0, -13.9, 2.1, 1.7, 0.38);
+      addContactShadow(scene, -10.85, 4.3, 1.7, 2.1, 0.38);
+      cc0Colliders.push({ x0: -8.9, x1: -7.1, z0: -14.6, z1: -13.2 });
+      cc0Colliders.push({ x0: -11.55, x1: -10.15, z0: 3.4, z1: 5.2 });
+    }
+  });
+
+  // 10. Überseecontainer Orange & Grün (im hinteren Lagerbereich)
+  loadCc0Gltf('container_orange', (gltf) => {
+    const obj = gltf.scene;
+    obj.traverse((ch) => {
+      if (ch.isMesh) {
+        ch.castShadow = true;
+        ch.receiveShadow = true;
+        if (ch.material && ch.material.isMeshStandardMaterial) applyStylizedRim(ch.material, RIM_OPTS);
+      }
+    });
+    obj.position.set(5.8, 0, 13.3);
+    obj.rotation.y = Math.PI / 2;
+    scene.add(obj);
+    addContactShadow(scene, 5.8, 13.3, 5.7, 2.9, 0.48);
+    cc0Colliders.push({ x0: 3.2, x1: 8.4, z0: 12.1, z1: 14.6 });
+  });
+  loadCc0Gltf('container_green', (gltf) => {
+    const obj = gltf.scene;
+    obj.traverse((ch) => {
+      if (ch.isMesh) {
+        ch.castShadow = true;
+        ch.receiveShadow = true;
+        if (ch.material && ch.material.isMeshStandardMaterial) applyStylizedRim(ch.material, RIM_OPTS);
+      }
+    });
+    obj.position.set(-5.6, 0, 13.3);
+    obj.rotation.y = Math.PI / 2;
+    scene.add(obj);
+    addContactShadow(scene, -5.6, 13.3, 5.7, 2.9, 0.48);
+    cc0Colliders.push({ x0: -8.2, x1: -3.0, z0: 12.1, z1: 14.6 });
+  });
+
+  // 11. Industrie-Roboterarme (2× links & rechts im Lieferbereich)
+  const armSpots = [
+    { x: 6.2, z: -11.8, ry: -Math.PI * 0.72, phase: 0.0 },
+    { x: -6.7, z: -11.3, ry: Math.PI * 0.25, phase: 2.1 },
+  ];
+  loadCc0Gltf('robot_arm', (gltf) => {
+    gltf.scene.traverse((ch) => {
+      if (ch.isMesh) {
+        ch.castShadow = true;
+        ch.receiveShadow = true;
+        if (ch.material && ch.material.isMeshStandardMaterial) applyStylizedRim(ch.material, RIM_OPTS);
+      }
+    });
+    for (const sp of armSpots) {
+      const arm = gltf.scene.clone(true);
+      arm.position.set(sp.x, 0, sp.z);
+      arm.rotation.y = sp.ry;
+      arm.userData.baseYaw = sp.ry;
+      arm.userData.phase = sp.phase;
+      scene.add(arm);
+      addContactShadow(scene, sp.x, sp.z, 1.55, 1.55, 0.42);
+      cc0Props.robotArms.push(arm);
+      cc0Colliders.push({ x0: sp.x - 0.58, x1: sp.x + 0.58, z0: sp.z - 0.58, z1: sp.z + 0.58 });
+    }
+  });
+})();
+
 // Überkopf-Kran-Schienen & Greifarm (g11)
 const craneRails = buildCraneRails(scene, { ROOM });
 const craneTrolleyY = 0.20;
@@ -1612,6 +1857,7 @@ function blocked(x, z) {
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
   if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
+  if (cc0Colliders.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
 
@@ -2198,6 +2444,14 @@ function tick(dt) {
     }
   }
 
+  // CC0 Industrie-Roboterarme: ruhige Schwenkbewegung für lebendige Halle
+  if (cc0Props.robotArms.length) {
+    const tArm = performance.now() * 0.00055;
+    for (const arm of cc0Props.robotArms) {
+      arm.rotation.y = (arm.userData.baseYaw || 0) + Math.sin(tArm + (arm.userData.phase || 0)) * 0.24;
+    }
+  }
+
   // Hydraulik-Schrottpresse: Stampfrhythmus, Funken & Verdichtung
   if (press.root.visible) {
     // Naheliegenden Schrott im Umkreis von 2,5 m automatisch einziehen
@@ -2555,7 +2809,7 @@ requestAnimationFrame(frame);
 window.__game = {
   state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades,
   shredders, furnace, press, bots, craneRails, crane, upperWallMats, lowerWallMats,
-  syncTierTheme, activeTier, renderer, composer, bloomPass, addShake, heroTemplates, vacuumModel,
+  syncTierTheme, activeTier, renderer, composer, bloomPass, addShake, heroTemplates, vacuumModel, cc0Props, cc0Colliders,
   manual(v = true) { manual = v; },
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderFrame(); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
