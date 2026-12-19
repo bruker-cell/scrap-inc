@@ -11,7 +11,7 @@ const css = `
 #tree .world{position:absolute;left:0;top:0;width:${TREE_SIZE.width}px;height:${TREE_SIZE.height}px;transform-origin:0 0}
 #tree svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #tree .watermark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:150px;font-weight:900;letter-spacing:14px;color:rgba(255,255,255,.035);pointer-events:none;white-space:nowrap}
-#tree .branch-lbl{position:absolute;transform:translate(-50%,-50%);font-size:18px;font-weight:900;letter-spacing:1px;text-transform:uppercase;text-shadow:0 2px 0 #000;pointer-events:none;padding:4px 10px;border-radius:8px;background:rgba(10,32,18,.75);border:2px solid currentColor}
+#tree .branch-lbl{position:absolute;transform:translate(-50%,-50%);font-size:24px;font-weight:900;letter-spacing:1px;text-transform:uppercase;text-shadow:0 2px 0 #000;pointer-events:none;padding:6px 14px;border-radius:10px;background:rgba(10,32,18,.82);border:2px solid currentColor;white-space:nowrap}
 
 #tree .node{position:absolute;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;border:4px solid var(--c);background:#10281c;display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:.42;transition:transform .12s,box-shadow .15s,opacity .15s;box-shadow:0 4px 0 rgba(0,0,0,.5)}
 #tree .node .ico{font-size:27px;line-height:1;pointer-events:none}
@@ -95,6 +95,8 @@ root.innerHTML = `
 document.body.appendChild(root);
 
 const panel = root.querySelector('.panel');
+const topbar = root.querySelector('.topbar');
+const bottombar = root.querySelector('.bottombar');
 const viewport = root.querySelector('.viewport');
 const world = root.querySelector('.world');
 const svg = root.querySelector('svg');
@@ -113,24 +115,9 @@ let prestigeConfirm = false;
 
 const nodes = {};
 const lines = [];
-const ZOOM_MIN = 0.26;
+const ZOOM_MIN = 0.18;
 const ZOOM_MAX = 1.5;
-const view = { x: 0, y: 0, scale: 0.42 };
-
-function applyTransform() {
-  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-}
-
-function centerView() {
-  const rect = viewport.getBoundingClientRect();
-  const w = rect.width || 1100;
-  const h = rect.height || 660;
-  const fit = Math.min(w / TREE_SIZE.width, h / TREE_SIZE.height);
-  view.scale = Math.max(ZOOM_MIN, Math.min(0.92, fit * 1.02));
-  view.x = w / 2 - (TREE_SIZE.width / 2) * view.scale;
-  view.y = h / 2 - (TREE_SIZE.height / 2) * view.scale;
-  applyTransform();
-}
+const view = { x: 0, y: 0, scale: 0.32 };
 
 // Ast-Überschriften im Baum platzieren (2600x1800, Zentrum 1300/900)
 const branchSpots = {
@@ -139,6 +126,84 @@ const branchSpots = {
   gruen: { x: 1300, y: 55 },
   gelb:  { x: 1300, y: 1758 },
 };
+
+// Reale Inhalts-Grenzen aller Knoten + Ast-Labels in Welt-Koordinaten
+const CONTENT_BOUNDS = (() => {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const s of SKILLS) {
+    const pad = s.shape === 'diamond' ? 56 : 46;
+    minX = Math.min(minX, s.x - pad);
+    maxX = Math.max(maxX, s.x + pad);
+    minY = Math.min(minY, s.y - pad);
+    maxY = Math.max(maxY, s.y + pad);
+  }
+  for (const pos of Object.values(branchSpots)) {
+    minX = Math.min(minX, pos.x - 190);
+    maxX = Math.max(maxX, pos.x + 190);
+    minY = Math.min(minY, pos.y - 28);
+    maxY = Math.max(maxY, pos.y + 28);
+  }
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+  };
+})();
+
+function getSafeFrame() {
+  const rect = viewport.getBoundingClientRect();
+  const w = rect.width || 1100;
+  const h = rect.height || 660;
+  const padX = Math.min(20, Math.max(10, Math.round(w * 0.018)));
+  const padTop = 18;
+  const padBottom = 14;
+
+  let topInset = 64;
+  if (topbar) {
+    const tbRect = topbar.getBoundingClientRect();
+    if (tbRect.height > 0) topInset = Math.max(0, tbRect.bottom - rect.top);
+  }
+  let bottomInset = 96;
+  if (bottombar) {
+    const bbRect = bottombar.getBoundingClientRect();
+    if (bbRect.height > 0) bottomInset = Math.max(0, rect.bottom - bbRect.top);
+  }
+
+  const safeTop = topInset + padTop;
+  const safeBottom = Math.max(safeTop + 120, h - bottomInset - padBottom);
+  return {
+    w,
+    h,
+    safeTop,
+    safeBottom,
+    safeW: Math.max(160, w - padX * 2),
+    safeH: safeBottom - safeTop,
+  };
+}
+
+function applyTransform() {
+  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+}
+
+function centerView() {
+  const { w, safeTop, safeW, safeH } = getSafeFrame();
+  const fit = Math.min(safeW / CONTENT_BOUNDS.width, safeH / CONTENT_BOUNDS.height);
+  view.scale = Math.max(ZOOM_MIN, Math.min(0.92, fit));
+  view.x = w / 2 - CONTENT_BOUNDS.cx * view.scale;
+  const centeredY = safeTop + safeH / 2 - CONTENT_BOUNDS.cy * view.scale;
+  const minTopY = safeTop - CONTENT_BOUNDS.minY * view.scale;
+  view.y = Math.max(centeredY, minTopY);
+  applyTransform();
+}
+
 for (const [key, pos] of Object.entries(branchSpots)) {
   const b = BRANCHES[key];
   const l = document.createElement('div');
@@ -281,8 +346,8 @@ export function showTree(info_, handlers) {
   onPrestige = handlers.onPrestige || (() => {});
   prestigeConfirm = false;
   root.style.display = 'flex';
-  centerView();
   refresh();
+  centerView();
 }
 
 export function hideTree() {
@@ -340,9 +405,9 @@ panel.querySelectorAll('.zbtn').forEach((b) => {
   b.addEventListener('click', () => {
     const z = b.dataset.z;
     if (z === '0') { centerView(); return; }
-    const rect = viewport.getBoundingClientRect();
-    const cx = rect.width / 2;
-    const cy = rect.height / 2;
+    const { w, safeTop, safeH } = getSafeFrame();
+    const cx = w / 2;
+    const cy = safeTop + safeH / 2;
     const factor = z === '+' ? 1.2 : 0.82;
     const nextScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, view.scale * factor));
     view.x = cx - (cx - view.x) * (nextScale / view.scale);
@@ -378,12 +443,15 @@ prestigebtn.addEventListener('click', () => {
   doPrestige();
   extra = { ...extra, earned: 0, gained: 0, dayDone: 1 };
   onPrestige();
-  centerView();
   refresh();
   info.innerHTML = `<b>🏭 Werk #${progress.tier} eröffnet!</b><br>Dauerhafter Multiplikator: <b>×${prestigeMult().toFixed(1).replace('.', ',')}</b> · Du hast <b>${progress.points}</b> Startpunkte zum Verteilen!`;
+  centerView();
 });
 
 nextbtn.addEventListener('click', () => { prestigeConfirm = false; onNext(); });
+addEventListener('resize', () => {
+  if (treeOpen()) centerView();
+});
 addEventListener('keydown', (e) => {
   if (e.code === 'Space' && treeOpen()) {
     e.preventDefault();

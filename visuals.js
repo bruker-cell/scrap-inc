@@ -1,5 +1,6 @@
 // Optik: Beleuchtung, Texturen, Deko, Partikel. Gameplay-Code bleibt in main.js.
 import * as THREE from 'three';
+import { mergeGeometries, deinterleaveAttribute } from './vendor/BufferGeometryUtils.js';
 import { CONFIG } from './config.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -94,6 +95,362 @@ export function setupLook(renderer, scene) {
   scene.environmentIntensity = Math.max(CONFIG.graphics.envIntensity, 0.85);
   scene.fog = new THREE.Fog(0xe88a45, 30, 112);
   pm.dispose();
+}
+
+// ---------- Sauger-Ring- & Bloom-Feintuning (sattes Cyan unter ACESFilmic + Bloom) ----------
+export const VACUUM_RING_PRESET = Object.freeze({
+  color: 0x0088aa,
+  emissive: 0x00c8ff,
+  emissiveIntensity: 0.92,
+  activeBaseIntensity: 1.16,
+  activePulseAmplitude: 0.20,
+  roughness: 0.36,
+  metalness: 0.08,
+  envMapIntensity: 0.25,
+  rimColor: 0x00d8ff,
+  rimStrength: 0.14,
+  rimPower: 2.8,
+});
+
+/**
+ * Stimmt Sauger-Ring-Materialien (prozedural oder aus `vacuum_cannon.glb`) so ab,
+ * dass sie unter `ACESFilmicToneMapping` + `UnrealBloomPass` satt Cyan leuchten
+ * statt ins Eisig-Weiße auszubrennen (kein Rot-Anteil, gedämpfte warme Env-Reflexion & Cyan-Rim).
+ * Akzeptiert ein einzelnes Material, ein Material-Array oder ein `THREE.Object3D` (z. B. `gltf.scene`).
+ */
+export function tuneVacuumRingMaterial(target, options = {}) {
+  if (!target) return null;
+  const cfg = { ...VACUUM_RING_PRESET, ...options };
+  const namePattern = options.namePattern instanceof RegExp
+    ? options.namePattern
+    : /VacCyanGlow|VacMuzzleGlow|vacRing/i;
+
+  const tuneOne = (mat) => {
+    if (!mat || !mat.isMaterial) return null;
+    if (mat.color?.setHex) mat.color.setHex(cfg.color);
+    if (mat.emissive?.setHex) mat.emissive.setHex(cfg.emissive);
+    if ('emissiveIntensity' in mat && Number.isFinite(cfg.emissiveIntensity)) {
+      mat.emissiveIntensity = cfg.emissiveIntensity;
+    }
+    if ('roughness' in mat && Number.isFinite(cfg.roughness)) mat.roughness = cfg.roughness;
+    if ('metalness' in mat && Number.isFinite(cfg.metalness)) mat.metalness = cfg.metalness;
+    if ('envMapIntensity' in mat && Number.isFinite(cfg.envMapIntensity)) {
+      mat.envMapIntensity = cfg.envMapIntensity;
+    }
+    if ('toneMapped' in mat) mat.toneMapped = true;
+    // Falls loadHeroModel einen warm-weißen Stylized-Rim gesetzt hat, auf kühles Cyan umstellen
+    if (mat.userData?.stylizedRim) {
+      const u = mat.userData.stylizedRim;
+      if (u.uRimColor?.value?.setHex) u.uRimColor.value.setHex(cfg.rimColor);
+      if (u.uRimStrength) u.uRimStrength.value = cfg.rimStrength;
+      if (u.uRimPower) u.uRimPower.value = cfg.rimPower;
+    }
+    mat.needsUpdate = true;
+    return mat;
+  };
+
+  if (target.isMaterial) return tuneOne(target);
+  if (Array.isArray(target)) return target.map(tuneOne).filter(Boolean);
+
+  if (target.isObject3D) {
+    const tuned = new Set();
+    target.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat || tuned.has(mat)) continue;
+        const matchesName = namePattern.test(mat.name || '') || namePattern.test(obj.name || '');
+        if (options.matchAll || matchesName) {
+          tuneOne(mat);
+          tuned.add(mat);
+        }
+      }
+    });
+    return Array.from(tuned);
+  }
+  return null;
+}
+
+/**
+ * Stimmt einen `UnrealBloomPass` fein ab, damit stark gesättigte Emissives (Cyan-Ringe, LEDs)
+ * farbtreu bleiben und der restliche Hallen-Bloom weich wirkt.
+ */
+export function tuneBloomPass(bloomPass, { threshold = 0.94, strength = 0.30, radius = 0.45 } = {}) {
+  if (!bloomPass) return bloomPass;
+  if ('threshold' in bloomPass && Number.isFinite(threshold)) bloomPass.threshold = threshold;
+  if ('strength' in bloomPass && Number.isFinite(strength)) bloomPass.strength = strength;
+  if ('radius' in bloomPass && Number.isFinite(radius)) bloomPass.radius = radius;
+  return bloomPass;
+}
+
+// ---------- Statisches Geometrie-Batching (Draw-Call-Reduktion) ----------
+function toPlainFloatAttribute(attr, expectedItemSize) {
+  const plain = attr.isInterleavedBufferAttribute ? deinterleaveAttribute(attr) : attr;
+  const count = plain.count;
+  const srcSize = plain.itemSize;
+  const itemSize = expectedItemSize || srcSize;
+  const out = new Float32Array(count * itemSize);
+  const needsUnpack = plain.normalized || srcSize !== itemSize || !(plain.array instanceof Float32Array);
+  if (!needsUnpack) {
+    out.set(plain.array);
+  } else {
+    for (let i = 0; i < count; i++) {
+      const base = i * itemSize;
+      out[base] = plain.getX(i);
+      if (itemSize > 1) out[base + 1] = srcSize > 1 ? plain.getY(i) : 0;
+      if (itemSize > 2) out[base + 2] = srcSize > 2 ? plain.getZ(i) : 0;
+      if (itemSize > 3) out[base + 3] = srcSize > 3 ? plain.getW(i) : 1;
+    }
+  }
+  return new THREE.Float32BufferAttribute(out, itemSize);
+}
+
+function flipNonIndexedWinding(geo) {
+  for (const name of Object.keys(geo.attributes)) {
+    const attr = geo.attributes[name];
+    const arr = attr.array;
+    const itemSize = attr.itemSize;
+    for (let i = 0; i + 2 < attr.count; i += 3) {
+      const b = (i + 1) * itemSize;
+      const c = (i + 2) * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        const tmp = arr[b + k];
+        arr[b + k] = arr[c + k];
+        arr[c + k] = tmp;
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
+/**
+ * Sammelt alle statischen Meshes einer Gruppe, backt ihre World-Matrix (relativ zu `group`) ein,
+ * normalisiert Attribute (`position`/`normal`/`uv`/`color`, non-indexed) und merged alle Meshes
+ * mit identischem Material in jeweils **1 Mesh** (für drastisch weniger Draw-Calls).
+ *
+ * Sicherer Fallback:
+ * - Meshes/Subtrees mit `userData.dynamic` oder `userData.noMerge` werden übersprungen.
+ * - `InstancedMesh`, `SkinnedMesh`, `Sprite`, `Points`, Multi-Material- & Morph-Meshes bleiben unberührt.
+ * - Nicht-gemergte Kinder (z. B. Glow-Sprites an Lampen/Rohren) werden per `parent.attach()`
+ *   verlustfrei an ihrer Weltposition erhalten.
+ * - Schlägt `mergeGeometries` für ein Material fehl, bleiben die Original-Meshes unverändert erhalten.
+ *
+ * @param {THREE.Object3D} group
+ * @param {object} [options]
+ * @returns {{ mergedMeshes: THREE.Mesh[], removedCount: number, skippedCount: number, savedDrawCalls: number }}
+ */
+export function mergeStaticGroupByMaterial(group, options = {}) {
+  const result = { mergedMeshes: [], removedCount: 0, skippedCount: 0, savedDrawCalls: 0 };
+  if (!group || !group.isObject3D) return result;
+
+  const {
+    filter = null,
+    exclude = null,
+    includeInvisible = false,
+    splitByShadow = false,
+    mergeSingle = false,
+    namePrefix = 'mergedStatic',
+    disposeOriginals = false,
+  } = options;
+
+  const excludeSet = exclude instanceof Set
+    ? exclude
+    : (Array.isArray(exclude) ? new Set(exclude) : null);
+
+  group.updateMatrixWorld(true);
+  const invGroupMatrix = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+
+  const buckets = new Map();
+  let nextMatId = 1;
+  const matIds = new WeakMap();
+  const getMatId = (mat) => {
+    let id = matIds.get(mat);
+    if (!id) {
+      id = nextMatId++;
+      matIds.set(mat, id);
+    }
+    return id;
+  };
+
+  const collect = (obj, depth) => {
+    if (!obj) return;
+    if (excludeSet?.has(obj) || obj.userData?.dynamic || obj.userData?.noMerge || obj.userData?.mergedStatic) {
+      result.skippedCount++;
+      return;
+    }
+    if (depth > 0 && !includeInvisible && !obj.visible) {
+      result.skippedCount++;
+      return;
+    }
+
+    if (obj.isMesh && !obj.isInstancedMesh && !obj.isSkinnedMesh) {
+      const mat = obj.material;
+      const geo = obj.geometry;
+      const hasMorphs = Boolean(
+        obj.morphTargetInfluences?.length ||
+        (geo?.morphAttributes && Object.keys(geo.morphAttributes).length > 0)
+      );
+      const canMerge = Boolean(
+        mat &&
+        !Array.isArray(mat) &&
+        mat.isMaterial &&
+        geo?.isBufferGeometry &&
+        geo.hasAttribute('position') &&
+        !hasMorphs &&
+        (!filter || filter(obj))
+      );
+
+      if (canMerge) {
+        const key = splitByShadow
+          ? `${getMatId(mat)}_${obj.renderOrder || 0}_${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}`
+          : `${getMatId(mat)}_${obj.renderOrder || 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            material: mat,
+            renderOrder: obj.renderOrder || 0,
+            castShadow: false,
+            receiveShadow: false,
+            entries: [],
+          };
+          buckets.set(key, bucket);
+        }
+        if (obj.castShadow) bucket.castShadow = true;
+        if (obj.receiveShadow) bucket.receiveShadow = true;
+        bucket.entries.push({ mesh: obj, depth });
+      } else {
+        result.skippedCount++;
+      }
+    }
+
+    const children = obj.children;
+    for (let i = 0; i < children.length; i++) {
+      collect(children[i], depth + 1);
+    }
+  };
+
+  collect(group, 0);
+
+  const toRemove = [];
+  let mergedIdx = 0;
+  const minCount = mergeSingle ? 1 : 2;
+
+  for (const bucket of buckets.values()) {
+    if (bucket.entries.length < minCount) continue;
+
+    const prepared = [];
+    let hasUv = false;
+    let hasColor = false;
+    let colorItemSize = 3;
+    let bucketOk = true;
+
+    for (const { mesh } of bucket.entries) {
+      const srcGeo = mesh.geometry;
+      let g = null;
+      try {
+        g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+        relMatrix.multiplyMatrices(invGroupMatrix, mesh.matrixWorld);
+        g.applyMatrix4(relMatrix);
+        if (relMatrix.determinant() < 0) {
+          flipNonIndexedWinding(g);
+          g.computeVertexNormals();
+        } else if (!g.hasAttribute('normal')) {
+          g.computeVertexNormals();
+        }
+        if (g.hasAttribute('uv')) hasUv = true;
+        if (g.hasAttribute('color')) {
+          hasColor = true;
+          colorItemSize = Math.max(colorItemSize, g.getAttribute('color').itemSize || 3);
+        }
+        prepared.push(g);
+      } catch (err) {
+        if (g) g.dispose();
+        bucketOk = false;
+        break;
+      }
+    }
+
+    if (!bucketOk || prepared.length === 0) {
+      for (const g of prepared) g.dispose();
+      result.skippedCount += bucket.entries.length;
+      continue;
+    }
+
+    // Attribute strikt normalisieren (position, normal, optional uv & color als Float32)
+    for (const g of prepared) {
+      const vertCount = g.getAttribute('position').count;
+      const posAttr = toPlainFloatAttribute(g.getAttribute('position'), 3);
+      const normAttr = toPlainFloatAttribute(g.getAttribute('normal'), 3);
+      const uvAttr = hasUv
+        ? (g.hasAttribute('uv')
+          ? toPlainFloatAttribute(g.getAttribute('uv'), 2)
+          : new THREE.Float32BufferAttribute(new Float32Array(vertCount * 2), 2))
+        : null;
+      const colAttr = hasColor
+        ? (g.hasAttribute('color')
+          ? toPlainFloatAttribute(g.getAttribute('color'), colorItemSize)
+          : new THREE.Float32BufferAttribute(new Float32Array(vertCount * colorItemSize).fill(1), colorItemSize))
+        : null;
+
+      for (const attrName of Object.keys(g.attributes)) {
+        g.deleteAttribute(attrName);
+      }
+      g.setAttribute('position', posAttr);
+      g.setAttribute('normal', normAttr);
+      if (uvAttr) g.setAttribute('uv', uvAttr);
+      if (colAttr) g.setAttribute('color', colAttr);
+      g.morphAttributes = {};
+      g.morphTargetsRelative = false;
+    }
+
+    let mergedGeo = null;
+    try {
+      mergedGeo = mergeGeometries(prepared, false);
+    } catch (err) {
+      mergedGeo = null;
+    }
+    for (const g of prepared) g.dispose();
+
+    if (!mergedGeo) {
+      result.skippedCount += bucket.entries.length;
+      continue;
+    }
+
+    mergedGeo.computeBoundingBox();
+    mergedGeo.computeBoundingSphere();
+
+    const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material);
+    mergedMesh.name = `${namePrefix}_${mergedIdx++}`;
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    mergedMesh.renderOrder = bucket.renderOrder;
+    mergedMesh.userData.mergedStatic = true;
+    group.add(mergedMesh);
+    result.mergedMeshes.push(mergedMesh);
+
+    for (const entry of bucket.entries) {
+      toRemove.push(entry);
+    }
+  }
+
+  // Original-Meshes von tief nach flach entfernen und nicht-gemergte Kinder (z. B. Sprites) sichern
+  toRemove.sort((a, b) => b.depth - a.depth);
+  for (const { mesh } of toRemove) {
+    const parent = mesh.parent;
+    if (!parent) continue;
+    while (mesh.children.length > 0) {
+      parent.attach(mesh.children[0]);
+    }
+    parent.remove(mesh);
+    if (disposeOriginals && mesh.geometry?.dispose) {
+      mesh.geometry.dispose();
+    }
+    result.removedCount++;
+  }
+
+  result.savedDrawCalls = Math.max(0, result.removedCount - result.mergedMeshes.length);
+  return result;
 }
 
 // ---------- Texturen ----------
@@ -600,13 +957,17 @@ export function conveyorBeltTexture() {
 export function buildProps(scene, { ROOM, GATE, EL }) {
   const colliders = [];
   const add = (m, shadow = true) => { m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
+  const staticArchGroup = new THREE.Group();
+  staticArchGroup.name = 'staticPropsArch';
+  scene.add(staticArchGroup);
+  const addArch = (m, shadow = true) => { m.castShadow = shadow; m.receiveShadow = true; staticArchGroup.add(m); return m; };
   const mat = (color, rough = 0.6, metal = 0.2) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
 
   // Weiße Trennleiste zwischen grünem Sockel (y=0..2) und orangem Oberteil
   const trimMat = mat(0xf4f6f8, 0.35, 0.1);
   const trimH = 0.16, trimT = 0.08, trimY = 2.0;
   const trim = (w, d, x, z) => {
-    const m = add(new THREE.Mesh(new THREE.BoxGeometry(w, trimH, d), trimMat), false);
+    const m = addArch(new THREE.Mesh(new THREE.BoxGeometry(w, trimH, d), trimMat), false);
     m.position.set(x, trimY, z);
   };
   // Ostwand & Südwand
@@ -707,7 +1068,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     [-ROOM.x + 0.38, 3.2],
   ];
   for (const [vx, vz] of vertPositions) {
-    const vp = add(new THREE.Mesh(vertGeo, bluePipeMat));
+    const vp = addArch(new THREE.Mesh(vertGeo, bluePipeMat));
     vp.position.set(vx, ROOM.h / 2, vz);
     for (const ly of [-3.2, 0.2, 3.2]) addLedCollar(vp, ly, ly === 0.2);
     for (const fy of [-4.4, -1.5, 1.7, 4.5]) addFlange(vp, fy);
@@ -715,7 +1076,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
 
   // Horizontale Wand- und Deckenrohre (ebenfalls dick blau mit LED-Ringen)
   const hPipe = (len, x, y, z, axis, haloIndices = null) => {
-    const p = add(new THREE.Mesh(new THREE.CylinderGeometry(pipeRadius * 0.9, pipeRadius * 0.9, len, 12), bluePipeMat));
+    const p = addArch(new THREE.Mesh(new THREE.CylinderGeometry(pipeRadius * 0.9, pipeRadius * 0.9, len, 12), bluePipeMat));
     p.position.set(x, y, z);
     if (axis === 'x') p.rotation.z = Math.PI / 2; else p.rotation.x = Math.PI / 2;
     const step = 6;
@@ -734,7 +1095,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const beamMat = mat(0x2b2f36, 0.7, 0.4);
   const beamGeo = new THREE.BoxGeometry(ROOM.x * 2, 0.45, 0.45);
   for (const z of [-11, -3.5, 4, 11.5]) {
-    const b = add(new THREE.Mesh(beamGeo, beamMat));
+    const b = addArch(new THREE.Mesh(beamGeo, beamMat));
     b.position.set(0, ROOM.h - 0.4, z);
   }
   const shadeGeo = new THREE.ConeGeometry(0.7, 0.5, 14, 1, true);
@@ -744,7 +1105,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const cordGeo = new THREE.CylinderGeometry(0.02, 0.02, 1.4, 5);
   const cordMat = mat(0x111111);
   for (const x of [-6, 6]) for (const z of [-7.5, 0.5, 8]) {
-    const sh = add(new THREE.Mesh(shadeGeo, shadeMat), false);
+    const sh = addArch(new THREE.Mesh(shadeGeo, shadeMat), false);
     sh.position.set(x, ROOM.h - 1.7, z);
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
     bulb.position.y = -0.18; sh.add(bulb);
@@ -752,6 +1113,9 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     cord.position.y = 0.95; sh.add(cord);
     addGlowHalo(sh, { color: 0xffcf70, size: 2.3, opacity: 0.42, pos: [0, -0.22, 0] });
   }
+
+  // Statische Architektur-Meshes (Leisten, Rohre, Flansche, LED-Ringe, Träger, Lampen) nach Material batchen
+  mergeStaticGroupByMaterial(staticArchGroup, { namePrefix: 'staticArch' });
 
   // 3 bunte Retro-Fabrik-Poster (links, rechts, hinten)
   const posterGeo = new THREE.PlaneGeometry(3.0, 4.0);
@@ -1489,3 +1853,190 @@ export function createDust(scene, { ROOM }) {
     geo.attributes.position.needsUpdate = true;
   };
 }
+
+// ---------- Fabrik-Ambiente-Audio (dezent, erst nach User-Geste starten) ----------
+/**
+ * Erzeugt einen sehr dezenten, angenehmen industriellen Hintergrundton
+ * (tiefes weiches Brummen + leises Luft-/Band-Rauschen über Web Audio).
+ * Startet erst sauber bei Aufruf von `start()` nach einer User-Geste.
+ *
+ * @param {AudioContext|null} [audioCtx=null]
+ * @param {{ volume?: number, maxGain?: number, muted?: boolean }} [options]
+ * @returns {{
+ *   start: (ctx?: AudioContext) => boolean,
+ *   stop: () => void,
+ *   setMuted: (muted: boolean) => void,
+ *   isMuted: () => boolean,
+ *   setVolume: (v: number) => void,
+ *   getVolume: () => number,
+ *   isRunning: () => boolean,
+ *   dispose: () => void,
+ * }}
+ */
+export function createFactoryAmbience(audioCtx = null, options = {}) {
+  let ctx = audioCtx || null;
+  const maxGain = Number.isFinite(options.maxGain) && options.maxGain > 0 ? options.maxGain : 0.12;
+  let volume = Number.isFinite(options.volume) ? Math.max(0, Math.min(1, options.volume)) : 0.45;
+  let muted = Boolean(options.muted);
+  let running = false;
+
+  let masterGain = null;
+  let nodes = [];
+
+  const targetGain = () => (muted || volume <= 0 ? 0.0001 : Math.max(0.0001, volume * maxGain));
+
+  const applyGain = (timeConstant = 0.12) => {
+    if (!ctx || !masterGain || ctx.state === 'closed') return;
+    try {
+      masterGain.gain.setTargetAtTime(targetGain(), ctx.currentTime, timeConstant);
+    } catch (err) {
+      /* AudioContext evtl. noch nicht bereit */
+    }
+  };
+
+  const buildNodes = () => {
+    if (!ctx || ctx.state === 'closed') return false;
+
+    masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    masterGain.connect(ctx.destination);
+
+    // 1. Tiefes, weiches Maschinen-Brummen (55 Hz Sinus + leicht verstimmtes 110.4 Hz Dreieck)
+    const humOsc1 = ctx.createOscillator();
+    humOsc1.type = 'sine';
+    humOsc1.frequency.value = 55;
+
+    const humOsc2 = ctx.createOscillator();
+    humOsc2.type = 'triangle';
+    humOsc2.frequency.value = 110.4;
+
+    const humOsc2Gain = ctx.createGain();
+    humOsc2Gain.gain.value = 0.28;
+
+    const humFilter = ctx.createBiquadFilter();
+    humFilter.type = 'lowpass';
+    humFilter.frequency.value = 160;
+    humFilter.Q.value = 0.7;
+
+    // Sehr langsamer LFO für sanftes Hallen-Atmen
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.11;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 18;
+    lfo.connect(lfoDepth).connect(humFilter.frequency);
+
+    const humGain = ctx.createGain();
+    humGain.gain.value = 0.32;
+
+    humOsc1.connect(humFilter);
+    humOsc2.connect(humOsc2Gain).connect(humFilter);
+    humFilter.connect(humGain).connect(masterGain);
+
+    // 2. Leises Luft-/Förderband-Rauschen (nahtlos gelooptes, geglättetes Rauschen)
+    const sampleRate = ctx.sampleRate || 44100;
+    const durSec = 3;
+    const len = Math.max(1024, Math.floor(sampleRate * durSec));
+    const noiseBuf = ctx.createBuffer(1, len, sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      last = last * 0.92 + white * 0.08;
+      data[i] = last * 2.4;
+    }
+    // Nahtloser Crossfade an den Loop-Enden, damit kein Knackser entsteht
+    const fade = Math.min(2048, Math.floor(len * 0.05));
+    for (let i = 0; i < fade; i++) {
+      const t = i / fade;
+      const tailIdx = len - fade + i;
+      data[tailIdx] = data[tailIdx] * (1 - t) + data[i] * t;
+    }
+
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    noiseSrc.loop = true;
+
+    const airBand = ctx.createBiquadFilter();
+    airBand.type = 'bandpass';
+    airBand.frequency.value = 420;
+    airBand.Q.value = 0.9;
+
+    const airLow = ctx.createBiquadFilter();
+    airLow.type = 'lowpass';
+    airLow.frequency.value = 1100;
+
+    const airGain = ctx.createGain();
+    airGain.gain.value = 0.22;
+
+    noiseSrc.connect(airBand).connect(airLow).connect(airGain).connect(masterGain);
+
+    humOsc1.start();
+    humOsc2.start();
+    lfo.start();
+    noiseSrc.start();
+
+    nodes = [humOsc1, humOsc2, humOsc2Gain, humFilter, lfo, lfoDepth, humGain, noiseSrc, airBand, airLow, airGain, masterGain];
+    return true;
+  };
+
+  const start = (nextCtx) => {
+    if (nextCtx) ctx = nextCtx;
+    if (!ctx || ctx.state === 'closed') return false;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    if (!running) {
+      if (!buildNodes()) return false;
+      running = true;
+    }
+    applyGain(0.25);
+    return true;
+  };
+
+  const stop = () => {
+    if (!running) return;
+    running = false;
+    const oldNodes = nodes;
+    const oldMaster = masterGain;
+    const oldCtx = ctx;
+    nodes = [];
+    masterGain = null;
+    if (oldCtx && oldMaster && oldCtx.state !== 'closed') {
+      try {
+        oldMaster.gain.setTargetAtTime(0.0001, oldCtx.currentTime, 0.04);
+      } catch (err) { /* ignorieren */ }
+    }
+    const cleanup = () => {
+      for (const n of oldNodes) {
+        try { if (typeof n.stop === 'function') n.stop(); } catch (err) { /* bereits gestoppt */ }
+        try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (err) { /* ignorieren */ }
+      }
+    };
+    if (typeof setTimeout === 'function') setTimeout(cleanup, 180);
+    else cleanup();
+  };
+
+  const setMuted = (nextMuted) => {
+    muted = Boolean(nextMuted);
+    if (running) applyGain(0.08);
+  };
+
+  const setVolume = (v) => {
+    if (!Number.isFinite(Number(v))) return;
+    volume = Math.max(0, Math.min(1, Number(v)));
+    if (running) applyGain(0.08);
+  };
+
+  return {
+    start,
+    stop,
+    setMuted,
+    isMuted: () => muted,
+    setVolume,
+    getVolume: () => volume,
+    isRunning: () => running,
+    dispose: stop,
+  };
+}
+

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Schrottwerk</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <meta name="claude:search" content="Schrottwerk ist ein 3D-Spiel in Ich-Perspektive im Browser: Du trägst Schrott aus Lieferungen zu einem Schredder und verdienst Geld. Steuerung mit WASD und Maus. Bunter Low-Poly-Look in Orange, Grün und Blau. Ähnlich wie Schrottplatz- und Staubsauger-Simulationen mit Upgrades.">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: "Trebuchet MS", Arial, sans-serif; color: #fff; user-select: none; }
@@ -95,7 +96,7 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 8px;
-    z-index: 5;
+    z-index: 14;
   }
   #day {
     position: relative;
@@ -214,6 +215,130 @@
     letter-spacing: 0.8px;
   }
 
+  /* Unten links: Meilenstein-Hinweis */
+  #milestone {
+    bottom: 16px; left: 16px;
+    background: rgba(22, 26, 33, .90);
+    border: 2.5px solid #f5f2e8;
+    border-radius: 10px;
+    padding: 7px 13px 8px;
+    transform: skewX(-7deg);
+    box-shadow: 0 4px 0 #0e1014, 0 8px 20px rgba(0,0,0,.42);
+    min-width: 210px;
+    max-width: 270px;
+    z-index: 5;
+  }
+  .ms-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 3px; }
+  .ms-lbl { font-size: 10px; letter-spacing: 1.5px; color: #9fb0c4; text-transform: uppercase; }
+  #ms-rem { font-size: 11px; font-weight: 900; color: #ffd24a; white-space: nowrap; }
+  #ms-rem.ready { color: #3fd17a; }
+  #ms-name { font-size: 14px; color: #fff; text-shadow: 0 2px 0 #000; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ms-bar { display: block; width: 100%; height: 8px; background: #2a313c; border: 1.5px solid #0e1014; border-radius: 5px; overflow: hidden; box-sizing: border-box; }
+  #ms-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #28d7ff, #3fd17a); transition: width .22s ease-out; }
+
+  /* Kompakte Komfort-Leiste (Audio-Mute, Lautstärke, Save) */
+  #hud-tools {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 14;
+  }
+  .tool-btn {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #161a21ee;
+    color: #f5f2e8;
+    border: 2px solid #f5f2e8;
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    transform: skewX(-7deg);
+    box-shadow: 0 3px 0 #0e1014;
+    transition: background .12s, transform .1s;
+  }
+  .tool-btn:hover { background: #252c38; }
+  .tool-btn:active { transform: skewX(-7deg) translateY(1px); }
+  .tool-btn.muted { color: #ff8b7a; border-color: #ff8b7a; }
+  .vol-wrap {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    background: #161a21ee;
+    border: 2px solid #f5f2e8;
+    border-radius: 8px;
+    padding: 4px 7px;
+    transform: skewX(-7deg);
+    box-shadow: 0 3px 0 #0e1014;
+  }
+  #vol-slider {
+    width: 56px;
+    height: 14px;
+    accent-color: #f27d1a;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  /* Inline Save Export/Import Modal (ohne alert/confirm) */
+  #save-modal {
+    position: fixed; inset: 0;
+    background: rgba(8, 10, 14, .78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+    z-index: 30;
+    pointer-events: auto;
+  }
+  .save-panel {
+    width: min(94vw, 480px);
+    background: #161a21;
+    border: 3px solid #f27d1a;
+    border-radius: 14px;
+    padding: 16px 18px 14px;
+    box-shadow: 0 0 0 3px #0e1014, 0 18px 44px rgba(0,0,0,.72);
+    color: #f5f2e8;
+    user-select: text;
+  }
+  .save-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 8px;
+  }
+  .save-title { font-size: 18px; font-weight: 900; letter-spacing: 1px; color: #ffd24a; }
+  .save-close {
+    background: #262e3a; color: #fff; border: 2px solid #4c5a6b; border-radius: 7px;
+    width: 30px; height: 30px; font-size: 16px; font-weight: 900; cursor: pointer;
+  }
+  .save-close:hover { background: #374354; }
+  .save-desc { font-size: 12px; font-weight: 700; color: #b7c2d0; margin-bottom: 8px; line-height: 1.35; }
+  #save-text {
+    width: 100%; height: 112px; box-sizing: border-box;
+    background: #0d1015; color: #d8f8ff;
+    border: 2px solid #354152; border-radius: 8px;
+    padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    resize: vertical; outline: none;
+  }
+  #save-text:focus { border-color: #28d7ff; }
+  #save-status {
+    min-height: 18px; margin: 7px 0 10px;
+    font-size: 12px; font-weight: 900; color: #b7c2d0;
+  }
+  #save-status.ok { color: #3fd17a; }
+  #save-status.err { color: #ff7b6b; }
+  .save-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  .save-btn {
+    background: #28313e; color: #f5f2e8; border: 2px solid #f5f2e8; border-radius: 8px;
+    padding: 7px 13px; font-family: inherit; font-size: 13px; font-weight: 900; cursor: pointer;
+    transform: skewX(-7deg); box-shadow: 0 3px 0 #0e1014;
+  }
+  .save-btn:hover { filter: brightness(1.1); }
+  .save-btn.primary { background: #3fd17a; color: #102016; border-color: #d6ffe5; }
+  .save-btn.accent { background: #f27d1a; color: #14171c; border-color: #ffe8c8; }
+
   /* Responsive nach Grundregeln */
   @media (max-width: 600px) {
     #money-wrap { top: 10px; left: 10px; gap: 6px; }
@@ -228,6 +353,14 @@
     #event-badge { padding: 4px 9px; }
     #event-badge .ev-name { font-size: 11px; }
     #event-badge .ev-desc { font-size: 10px; }
+    .tool-btn { padding: 3px 7px; font-size: 11px; }
+    .vol-wrap { padding: 3px 5px; }
+    #vol-slider { width: 42px; }
+    #milestone { bottom: 10px; left: 10px; min-width: 152px; max-width: 184px; padding: 5px 9px 6px; }
+    .ms-lbl { font-size: 9px; }
+    #ms-rem { font-size: 10px; }
+    #ms-name { font-size: 12px; margin-bottom: 4px; }
+    #ms-bar { height: 6px; }
     #bucket { bottom: 10px; right: 10px; min-width: 162px; padding: 6px 10px 7px; }
     #bcount { font-size: 17px; }
     #bar { height: 12px; }
@@ -270,10 +403,25 @@
       <circle cx="24" cy="24" r="10.5" fill="#ffb82e" stroke="#161a21" stroke-width="2.5"/>
     </svg>
   </div>
+  <div id="hud-tools">
+    <button id="btn-mute" class="tool-btn" type="button" title="Ton an/aus (M)" aria-label="Ton an oder aus">🔊</button>
+    <label class="vol-wrap" title="Lautstärke">
+      <input id="vol-slider" type="range" min="0" max="100" value="70" aria-label="Lautstärke">
+    </label>
+    <button id="btn-save" class="tool-btn" type="button" title="Spielstand exportieren / importieren">💾 Save</button>
+  </div>
   <div id="event-badge" hidden>
     <span class="ev-name" id="ev-name"></span>
     <span class="ev-desc" id="ev-desc"></span>
   </div>
+</div>
+<div id="milestone" class="hud" hidden>
+  <div class="ms-top">
+    <span class="ms-lbl">NÄCHSTES ZIEL</span>
+    <span id="ms-rem"></span>
+  </div>
+  <div id="ms-name"></div>
+  <span id="ms-bar"><div id="ms-fill"></div></span>
 </div>
 <div id="bucket" class="hud">
   <div class="bucket-top">
@@ -288,6 +436,21 @@
 <div id="cross" class="hud"></div>
 <div id="vignette" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.45) 100%)"></div>
 <div id="fade" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .8s;z-index:15"></div>
+<div id="save-modal" hidden>
+  <div class="save-panel" role="dialog" aria-modal="true" aria-labelledby="save-modal-title">
+    <div class="save-head">
+      <div class="save-title" id="save-modal-title">💾 SPIELSTAND</div>
+      <button id="save-close" class="save-close" type="button" aria-label="Schließen">✕</button>
+    </div>
+    <div class="save-desc">Kopiere den Code zum Sichern oder füge einen gespeicherten Code (v1–v3) ein und klicke auf Importieren.</div>
+    <textarea id="save-text" spellcheck="false" autocomplete="off"></textarea>
+    <div id="save-status"></div>
+    <div class="save-actions">
+      <button id="save-copy" class="save-btn accent" type="button">Kopieren</button>
+      <button id="save-import" class="save-btn primary" type="button">Importieren</button>
+    </div>
+  </div>
+</div>
 <div id="overlay">
   <h1>SCHROTTWERK</h1>
   <div class="start-cta">KLICKEN ZUM STARTEN</div>
@@ -299,6 +462,6 @@
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<script type="module" src="./main.js?v=11"></script>
+<script type="module" src="./main.js?v=12"></script>
 </body>
 </html>

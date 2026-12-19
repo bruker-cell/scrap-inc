@@ -4,7 +4,7 @@ export const CONFIG = {
     lengthSec: 90,         // Länge eines Tages in Sekunden
     deliveries: 3,         // Lieferungen pro Tag (später bis 10)
     announceSec: 4,        // so lange läuft der Ton, bevor das Tor aufgeht
-    piecesPerDelivery: 9,  // Schrottteile pro Lieferung
+    piecesPerDelivery: 10, // Schrottteile pro Lieferung
     gateOpenSec: 8,        // so lange bleibt das Tor offen
   },
   delivery: {
@@ -25,9 +25,9 @@ export const CONFIG = {
   },
   scrap: {
     // weight = belegte Eimer-Plätze, value = Geld pro Teil, chance = Anteil an Lieferung
-    blech:      { weight: 1, value: 10, chance: 0.55, color: 0xb9c2cc, product: 'stahl' },
-    motor:      { weight: 2, value: 25, chance: 0.30, color: 0xd9531e, product: 'kupfer' },
-    elektronik: { weight: 1, value: 60, chance: 0.15, color: 0x2fa8d8, product: 'gold' },
+    blech:      { weight: 1, value: 12, chance: 0.55, color: 0xb9c2cc, product: 'stahl' },
+    motor:      { weight: 2, value: 28, chance: 0.30, color: 0xd9531e, product: 'kupfer' },
+    elektronik: { weight: 1, value: 65, chance: 0.15, color: 0x2fa8d8, product: 'gold' },
   },
   // Was aus dem Schredder kommt
   products: {
@@ -46,7 +46,15 @@ export const CONFIG = {
   // Skillpunkte nach jedem Tag
   tree: {
     pointsPerDay: 2,       // Grundpunkte
-    moneyPerPoint: 150,    // zusätzlich 1 Punkt pro so viel verdientes Geld
+    moneyPerPoint: 125,    // zusätzlich 1 Punkt pro so viel verdientes Geld
+  },
+  // Werk-Stufe (Prestige)
+  prestige: {
+    baseTarget: 4000,      // Gesamtertrag für erste Werk-Stufe (Tage 4–5)
+    tierScale: 1.8,        // Faktor pro weiterer Werk-Stufe
+    minSkills: 14,         // alternativ ab so vielen verschiedenen Skills
+    bonusPerTier: 0.5,     // +50 % Basis-Multiplikator pro Werk-Stufe
+    startPointsPerTier: 3, // Start-Skillpunkte nach Prestige pro Stufe
   },
   // Tages-Events (ab Tag 2 aktiv)
   events: {
@@ -82,7 +90,7 @@ export const SKILLS = [
   { id: 'b6',  branch: 'blau', icon: '💨', name: 'Werkstatt-Sprint',  desc: '+15 % Lauftempo pro Stufe',                                cost: 2, costStep: 2, max: 3, req: ['b2','b3'],    x: 760,  y: 900,  effect: { stat: 'speed', mul: 1.15 } },
   { id: 'b5',  branch: 'blau', icon: '🧲', name: 'Magnet-Handschuh',  desc: 'Schrott fliegt aus 2 m Entfernung an',                     cost: 2, costStep: 2, max: 3, req: ['b3'],         x: 740,  y: 1100, effect: { stat: 'magnetRadius', add: 2.0 } },
   { id: 'b9',  branch: 'blau', icon: '🧺', name: 'Container-Tank',    desc: '+12 Plätze im Eimer pro Stufe',                            cost: 3, costStep: 3, max: 3, req: ['b4'],         x: 560,  y: 590,  effect: { stat: 'slots', add: 12 } },
-  { id: 'b7',  branch: 'blau', icon: '🔫', name: 'Sauger-Kanone',     desc: 'MEILENSTEIN: Schrott per Strahl einsaugen & schießen',     cost: 4,              max: 1, req: ['b4','b6'],    shape: 'diamond', x: 540,  y: 820,  effect: { stat: 'vacuumPower', add: 1 } },
+  { id: 'b7',  branch: 'blau', icon: '🔫', name: 'Sauger-Kanone',     desc: 'MEILENSTEIN: Schrott per Strahl einsaugen & schießen',     cost: 3,              max: 1, req: ['b4','b6'],    shape: 'diamond', x: 540,  y: 820,  effect: { stat: 'vacuumPower', add: 1 } },
   { id: 'b15', branch: 'blau', icon: '🥾', name: 'Werk-Schuhe Mk.2',  desc: '+15 % Lauftempo pro Stufe',                                cost: 3, costStep: 2, max: 3, req: ['b5','b6'],    x: 560,  y: 1020, effect: { stat: 'speed', mul: 1.15 } },
   { id: 'b10', branch: 'blau', icon: '⚡', name: 'Hyper-Magnet',      desc: '+3 m Magnet-Radius pro Stufe',                             cost: 3, costStep: 2, max: 3, req: ['b5'],         x: 540,  y: 1210, effect: { stat: 'magnetRadius', add: 3.0 } },
   { id: 'b13', branch: 'blau', icon: '⛽', name: 'Turbo-Tank',        desc: '+15 Plätze im Eimer pro Stufe',                            cost: 4, costStep: 3, max: 3, req: ['b9','b7'],    x: 370,  y: 650,  effect: { stat: 'slots', add: 15 } },
@@ -101,7 +109,7 @@ export const SKILLS = [
   { id: 'r5',  branch: 'rot',  icon: '🔥', name: 'Schredder-Turbo',   desc: '20 % schnelleres Schreddern pro Stufe',                    cost: 2, costStep: 2, max: 3, req: ['r2','r3'],    x: 1840, y: 900,  effect: { stat: 'secondsPerPiece', mul: 0.8 } },
   { id: 'r6',  branch: 'rot',  icon: '💥', name: 'Doppel-Auswurf',    desc: '+10 % Chance auf doppelten Barren',                        cost: 2, costStep: 2, max: 4, req: ['r3'],         x: 1860, y: 1100, effect: { stat: 'critChance', add: 0.10 } },
   { id: 'r8',  branch: 'rot',  icon: '🌋', name: 'Schmelzofen',       desc: '+40 % Verkaufswert pro Stufe',                             cost: 3, costStep: 3, max: 3, req: ['r4'],         x: 2040, y: 590,  effect: { stat: 'valueMult', add: 0.40 } },
-  { id: 'r7',  branch: 'rot',  icon: '🏭', name: 'Zweiter Schredder', desc: 'MEILENSTEIN: zweiter Schredder in der Halle',              cost: 5,              max: 1, req: ['r4','r5'],    shape: 'diamond', x: 2060, y: 810,  effect: { stat: 'shredderCount', add: 1 } },
+  { id: 'r7',  branch: 'rot',  icon: '🏭', name: 'Zweiter Schredder', desc: 'MEILENSTEIN: zweiter Schredder in der Halle',              cost: 4,              max: 1, req: ['r4','r5'],    shape: 'diamond', x: 2060, y: 810,  effect: { stat: 'shredderCount', add: 1 } },
   { id: 'r18', branch: 'rot',  icon: '🗜️', name: 'Stahl-Presse',      desc: 'Presse 20 % schneller pro Stufe',                          cost: 3, costStep: 2, max: 3, req: ['r5','r6'],    x: 2040, y: 1010, effect: { stat: 'pressPower', mul: 1.2 } },
   { id: 'r10', branch: 'rot',  icon: '✨', name: 'Reinstmetall',      desc: '+15 % Crit-Chance auf Doppel-Auswurf',                     cost: 3, costStep: 2, max: 3, req: ['r6'],         x: 2060, y: 1210, effect: { stat: 'critChance', add: 0.15 } },
   { id: 'r14', branch: 'rot',  icon: '♨️', name: 'Ofen-Gluthitze',    desc: '+25 % Schmelzofen-Wertbonus pro Stufe',                    cost: 4, costStep: 3, max: 3, req: ['r8'],         x: 2230, y: 560,  effect: { stat: 'furnaceBonus', add: 0.25 } },
@@ -118,14 +126,14 @@ export const SKILLS = [
   { id: 'g2',  branch: 'gruen', icon: '📦', name: 'Größere Ladung',     desc: '+3 Schrottteile pro Lieferung',                          cost: 1, costStep: 1, max: 4, req: ['g1'],         x: 1130, y: 610,  effect: { stat: 'pieces', add: 3 } },
   { id: 'g3',  branch: 'gruen', icon: '⏱️', name: 'Längerer Tag',       desc: '+25 Sekunden pro Tag',                                   cost: 1, costStep: 1, max: 4, req: ['g1'],         x: 1470, y: 610,  effect: { stat: 'dayLength', add: 25 } },
   { id: 'g4',  branch: 'gruen', icon: '🚛', name: 'Nachtlieferung',     desc: '+2 Lieferungen pro Tag',                                 cost: 2, costStep: 2, max: 3, req: ['g2'],         x: 960,  y: 490,  effect: { stat: 'deliveries', add: 2 } },
-  { id: 'g5',  branch: 'gruen', icon: '🛤️', name: 'Förderband',         desc: 'MEILENSTEIN: Band rollt Schrott Richtung Schredder',     cost: 4,              max: 1, req: ['g2','g3'],    shape: 'diamond', x: 1300, y: 490,  effect: { stat: 'conveyorSpeed', add: 1 } },
+  { id: 'g5',  branch: 'gruen', icon: '🛤️', name: 'Förderband',         desc: 'MEILENSTEIN: Band rollt Schrott Richtung Schredder',     cost: 3,              max: 1, req: ['g2','g3'],    shape: 'diamond', x: 1300, y: 490,  effect: { stat: 'conveyorSpeed', add: 1 } },
   { id: 'g6',  branch: 'gruen', icon: '🏗️', name: 'Schwerlast-LKW',     desc: '+6 Schrottteile pro Lieferung',                          cost: 2, costStep: 2, max: 3, req: ['g3'],         x: 1640, y: 490,  effect: { stat: 'pieces', add: 6 } },
   { id: 'g15', branch: 'gruen', icon: '🔁', name: 'Förderband-Netz',    desc: '+0,8 Förderband-Tempo pro Stufe',                        cost: 4, costStep: 3, max: 3, req: ['g4','g7'],    x: 930,  y: 340,  effect: { stat: 'conveyorSpeed', add: 0.8 } },
   { id: 'g7',  branch: 'gruen', icon: '⏩', name: 'Band-Antrieb',       desc: 'Förderband läuft schneller',                             cost: 2, costStep: 2, max: 3, req: ['g5'],         x: 1120, y: 355,  effect: { stat: 'conveyorSpeed', add: 0.6 } },
-  { id: 'g8',  branch: 'gruen', icon: '🤖', name: 'Sammel-Bot',         desc: 'MEILENSTEIN: Roboter sammelt selbst Schrott',            cost: 5,              max: 1, req: ['g5'],         shape: 'diamond', x: 1480, y: 355,  effect: { stat: 'botCount', add: 1 } },
+  { id: 'g8',  branch: 'gruen', icon: '🤖', name: 'Sammel-Bot',         desc: 'MEILENSTEIN: Roboter sammelt selbst Schrott',            cost: 4,              max: 1, req: ['g5'],         shape: 'diamond', x: 1480, y: 355,  effect: { stat: 'botCount', add: 1 } },
   { id: 'g14', branch: 'gruen', icon: '⚡', name: 'Bot-Turbo',          desc: 'Sammel-Bots 20 % schneller pro Stufe',                   cost: 4, costStep: 3, max: 3, req: ['g6','g8'],    x: 1670, y: 340,  effect: { stat: 'botSpeed', mul: 1.2 } },
   { id: 'g10', branch: 'gruen', icon: '🚢', name: 'Fracht-Konvoi',      desc: 'MEILENSTEIN: +10 Teile & +2 Lieferungen',                cost: 6,              max: 1, req: ['g4','g15'],   shape: 'diamond', x: 800,  y: 195,  effect: { stat: 'pieces', add: 10 } },
-  { id: 'g11', branch: 'gruen', icon: '🏗️', name: 'Überkopf-Kran',      desc: 'MEILENSTEIN: Deckenkran greift Schrott automatisch',     cost: 6,              max: 1, req: ['g7','g8'],    shape: 'diamond', x: 1300, y: 245,  effect: { stat: 'craneLevel', add: 1 } },
+  { id: 'g11', branch: 'gruen', icon: '🏗️', name: 'Überkopf-Kran',      desc: 'MEILENSTEIN: Deckenkran greift Schrott automatisch',     cost: 5,              max: 1, req: ['g7','g8'],    shape: 'diamond', x: 1300, y: 245,  effect: { stat: 'craneLevel', add: 1 } },
   { id: 'g9',  branch: 'gruen', icon: '🤖', name: 'Zweiter Bot',        desc: 'Noch ein Sammel-Roboter in der Halle',                   cost: 5, costStep: 4, max: 2, req: ['g8','g14'],   x: 1790, y: 195,  effect: { stat: 'botCount', add: 1 } },
   { id: 'g16', branch: 'gruen', icon: '🚂', name: 'Mega-Konvoi',        desc: '+12 Schrottteile pro Lieferung',                         cost: 5, costStep: 4, max: 2, req: ['g10','g11'],  x: 980,  y: 145,  effect: { stat: 'pieces', add: 12 } },
   { id: 'g12', branch: 'gruen', icon: '⏩', name: 'Kran-Tempo',         desc: 'Überkopf-Kran fährt 25 % schneller pro Stufe',           cost: 4, costStep: 3, max: 3, req: ['g11'],        x: 1160, y: 135,  effect: { stat: 'craneSpeed', mul: 1.25 } },
@@ -137,11 +145,11 @@ export const SKILLS = [
   { id: 'y2',  branch: 'gelb', icon: '🌟', name: 'Shiny-Schrott',     desc: '+8 % Chance auf glänzenden Doppel-Schrott',                cost: 1, costStep: 1, max: 4, req: ['y1'],         x: 1130, y: 1200, effect: { stat: 'shinyChance', add: 0.08 } },
   { id: 'y3',  branch: 'gelb', icon: '🔥', name: 'Einwurf-Kombo',     desc: 'Schnelles Einwerfen gibt Kombo-Bonus',                     cost: 1, costStep: 1, max: 3, req: ['y1'],         x: 1470, y: 1200, effect: { stat: 'comboBonus', add: 0.15 } },
   { id: 'y4',  branch: 'gelb', icon: '🏦', name: 'Tageszinsen',       desc: '+5 % Zinsen auf dein Geld am Tagesende',                   cost: 2, costStep: 2, max: 3, req: ['y2'],         x: 960,  y: 1320, effect: { stat: 'interestRate', add: 0.05 } },
-  { id: 'y5',  branch: 'gelb', icon: '✨', name: 'Goldrausch',        desc: 'MEILENSTEIN: +15 % Shiny-Chance & +25 % Wert',             cost: 4,              max: 1, req: ['y2','y3'],    shape: 'diamond', x: 1300, y: 1320, effect: { stat: 'shinyChance', add: 0.15 } },
+  { id: 'y5',  branch: 'gelb', icon: '✨', name: 'Goldrausch',        desc: 'MEILENSTEIN: +15 % Shiny-Chance & +25 % Wert',             cost: 3,              max: 1, req: ['y2','y3'],    shape: 'diamond', x: 1300, y: 1320, effect: { stat: 'shinyChance', add: 0.15 } },
   { id: 'y6',  branch: 'gelb', icon: '📈', name: 'Börsen-Kurs',       desc: '+30 % Verkaufswert pro Stufe',                             cost: 2, costStep: 2, max: 3, req: ['y3'],         x: 1640, y: 1320, effect: { stat: 'valueMult', add: 0.30 } },
   { id: 'y14', branch: 'gelb', icon: '💹', name: 'Zinseszins',        desc: '+6 % Tageszinsen zusätzlich pro Stufe',                    cost: 4, costStep: 3, max: 3, req: ['y4'],         x: 840,  y: 1475, effect: { stat: 'interestRate', add: 0.06 } },
   { id: 'y10', branch: 'gelb', icon: '🎪', name: 'Event-Verstärker',  desc: '+35 % stärkere Tages-Events pro Stufe',                    cost: 4, costStep: 3, max: 3, req: ['y4','y5'],    x: 1080, y: 1465, effect: { stat: 'eventBoost', add: 0.35 } },
-  { id: 'y7',  branch: 'gelb', icon: '💾', name: 'Bitcoin-Scanner',   desc: 'MEILENSTEIN: Findet Lost-Bitcoin-Platten im Schrott!',     cost: 5,              max: 1, req: ['y5'],         shape: 'diamond', x: 1300, y: 1480, effect: { stat: 'bitcoinChance', add: 0.04 } },
+  { id: 'y7',  branch: 'gelb', icon: '💾', name: 'Bitcoin-Scanner',   desc: 'MEILENSTEIN: Findet Lost-Bitcoin-Platten im Schrott!',     cost: 4,              max: 1, req: ['y5'],         shape: 'diamond', x: 1300, y: 1480, effect: { stat: 'bitcoinChance', add: 0.04 } },
   { id: 'y12', branch: 'gelb', icon: '🏅', name: 'Werk-Bonus',        desc: '+25 % stärkerer Prestige-Multiplikator pro Stufe',         cost: 5, costStep: 4, max: 3, req: ['y5','y6'],    x: 1520, y: 1465, effect: { stat: 'prestigeBonus', add: 0.25 } },
   { id: 'y13', branch: 'gelb', icon: '🌧️', name: 'Gold-Regen',        desc: 'MEILENSTEIN: +20 % Shiny-Chance auf alle Lieferungen',     cost: 7,              max: 1, req: ['y14','y10'],  shape: 'diamond', x: 960,  y: 1625, effect: { stat: 'shinyChance', add: 0.2 } },
   { id: 'y8',  branch: 'gelb', icon: '🪙', name: 'Krypto-Spürsinn',   desc: 'Mehr Lost-Bitcoins in Lieferungen',                        cost: 3, costStep: 3, max: 3, req: ['y7'],         x: 1135, y: 1630, effect: { stat: 'bitcoinChance', add: 0.03 } },

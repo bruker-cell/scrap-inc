@@ -2,6 +2,9 @@
 import { CONFIG, SKILLS } from './config.js';
 
 const KEY = 'schrottwerk-save-v1';
+const AUDIO_KEY = 'schrottwerk_audio_v1';
+const DEFAULT_AUDIO_PREFS = Object.freeze({ muted: false, volume: 0.7 });
+
 export const progress = {
   money: 0,
   day: 1,
@@ -16,47 +19,161 @@ function syncOwned() {
   progress.owned = new Set(Object.keys(progress.levels).filter((id) => progress.levels[id] > 0));
 }
 
+function buildSnapshot() {
+  return {
+    v: 3,
+    money: Math.max(0, progress.money | 0),
+    day: Math.max(1, progress.day | 0),
+    points: Math.max(0, progress.points | 0),
+    tier: Math.max(1, progress.tier | 0),
+    totalEarned: Math.max(Math.max(0, progress.money | 0), Math.floor(Number(progress.totalEarned) || 0)),
+    levels: { ...progress.levels, k0: 1 },
+  };
+}
+
+function validateAndMigrate(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) {
+    return { ok: false, error: 'Speicherdaten sind kein gültiges Objekt.' };
+  }
+  if (d.v !== 1 && d.v !== 2 && d.v !== 3) {
+    return { ok: false, error: 'Unbekannte Speicherstand-Version (erwartet v1–v3).' };
+  }
+  const numCheck = (val, min, label) => {
+    if (val === undefined || val === null) return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < min) return `Ungültiger Wert für ${label}.`;
+    return null;
+  };
+  const err =
+    numCheck(d.money, 0, 'money') ||
+    numCheck(d.day, 1, 'day') ||
+    numCheck(d.points, 0, 'points') ||
+    numCheck(d.tier, 1, 'tier') ||
+    numCheck(d.totalEarned, 0, 'totalEarned');
+  if (err) return { ok: false, error: err };
+
+  if (d.levels !== undefined && (typeof d.levels !== 'object' || d.levels === null || Array.isArray(d.levels))) {
+    return { ok: false, error: 'Ungültiges Feld levels.' };
+  }
+  if (d.owned !== undefined && !Array.isArray(d.owned)) {
+    return { ok: false, error: 'Ungültiges Feld owned.' };
+  }
+
+  const money = Math.max(0, Math.floor(Number(d.money) || 0));
+  const day = Math.max(1, Math.floor(Number(d.day) || 1));
+  const points = Math.max(0, Math.floor(Number(d.points) || 0));
+  const tier = Math.max(1, Math.floor(Number(d.tier) || 1));
+  const totalEarned = Math.max(money, Math.floor(Number(d.totalEarned) || 0));
+  const levels = { k0: 1 };
+
+  if (d.levels && typeof d.levels === 'object') {
+    for (const [id, rawLvl] of Object.entries(d.levels)) {
+      const s = SKILLS.find((k) => k.id === id);
+      const lvl = Math.floor(Number(rawLvl) || 0);
+      if (s && lvl > 0) levels[id] = Math.min(s.max || 1, lvl);
+    }
+  } else if (Array.isArray(d.owned)) {
+    for (const id of d.owned) {
+      if (typeof id === 'string' && SKILLS.some((s) => s.id === id)) levels[id] = 1;
+    }
+  }
+
+  return {
+    ok: true,
+    state: { v: 3, money, day, points, tier, totalEarned, levels },
+  };
+}
+
+function applyState(state) {
+  progress.money = state.money;
+  progress.day = state.day;
+  progress.points = state.points;
+  progress.tier = state.tier;
+  progress.totalEarned = state.totalEarned;
+  progress.levels = { ...state.levels, k0: 1 };
+  syncOwned();
+}
+
 export function load() {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && (d.v === 1 || d.v === 2 || d.v === 3)) {
-      progress.money = d.money | 0;
-      progress.day = Math.max(1, d.day | 0);
-      progress.points = Math.max(0, d.points | 0);
-      progress.tier = Math.max(1, (d.tier | 0) || 1);
-      progress.totalEarned = Math.max(progress.money, Number(d.totalEarned) || 0);
-      progress.levels = { k0: 1 };
-      if (d.levels && typeof d.levels === 'object') {
-        for (const [id, lvl] of Object.entries(d.levels)) {
-          const s = SKILLS.find((k) => k.id === id);
-          if (s && lvl > 0) progress.levels[id] = Math.min(s.max || 1, lvl | 0);
-        }
-      } else if (Array.isArray(d.owned)) {
-        for (const id of d.owned) {
-          if (SKILLS.some((s) => s.id === id)) progress.levels[id] = 1;
-        }
-      }
-      syncOwned();
-    }
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    const res = validateAndMigrate(d);
+    if (res.ok) applyState(res.state);
   } catch (e) { /* kein Speicherstand oder Speicher gesperrt: neu anfangen */ }
 }
 
 export function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({
-      v: 3,
-      money: progress.money,
-      day: progress.day,
-      points: progress.points,
-      tier: progress.tier,
-      totalEarned: progress.totalEarned,
-      levels: progress.levels,
-    }));
+    localStorage.setItem(KEY, JSON.stringify(buildSnapshot()));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
 }
 
 export function resetSave() {
   try { localStorage.removeItem(KEY); } catch (e) { /* egal */ }
+}
+
+/** Exportiert den aktuellen Speicherstand als kompakten JSON-String inkl. Version & Zeitstempel. */
+export function exportSaveString() {
+  const snap = buildSnapshot();
+  return JSON.stringify({
+    ...snap,
+    exportedAt: new Date().toISOString(),
+  });
+}
+
+/** Validiert & migriert einen exportierten JSON-String (v1/v2/v3), übernimmt ihn und speichert ihn. */
+export function importSaveString(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { ok: false, error: 'Bitte zuerst einen Speicherstand-Text einfügen.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch (e) {
+    return { ok: false, error: 'Ungültiges JSON-Format.' };
+  }
+  const res = validateAndMigrate(parsed);
+  if (!res.ok) return res;
+  applyState(res.state);
+  save();
+  return { ok: true, state: buildSnapshot() };
+}
+
+function clampVolume(v, fallback = DEFAULT_AUDIO_PREFS.volume) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, Math.round(n * 1000) / 1000));
+}
+
+/** Lädt Audio-Einstellungen (Stummschaltung & Lautstärke 0..1) aus localStorage. */
+export function loadAudioPrefs() {
+  try {
+    const raw = localStorage.getItem(AUDIO_KEY);
+    if (!raw) return { ...DEFAULT_AUDIO_PREFS };
+    const d = JSON.parse(raw);
+    if (!d || typeof d !== 'object') return { ...DEFAULT_AUDIO_PREFS };
+    return {
+      muted: Boolean(d.muted),
+      volume: clampVolume(d.volume, DEFAULT_AUDIO_PREFS.volume),
+    };
+  } catch (e) {
+    return { ...DEFAULT_AUDIO_PREFS };
+  }
+}
+
+/** Speichert Audio-Einstellungen ({ muted, volume }) in localStorage und gibt die bereinigten Werte zurück. */
+export function saveAudioPrefs(prefs = {}) {
+  const prev = loadAudioPrefs();
+  const next = {
+    muted: prefs && typeof prefs.muted === 'boolean' ? prefs.muted : prev.muted,
+    volume: prefs && prefs.volume !== undefined ? clampVolume(prefs.volume, prev.volume) : prev.volume,
+  };
+  try {
+    localStorage.setItem(AUDIO_KEY, JSON.stringify(next));
+  } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
+  return next;
 }
 
 const base = () => ({
@@ -121,12 +238,21 @@ export function isUnlocked(s) {
   return s.req.every((r) => levelOf(r) > 0);
 }
 
+function prestigeTargetForTier(tier) {
+  const cfg = CONFIG.prestige || {};
+  const baseTarget = Number.isFinite(cfg.baseTarget) ? cfg.baseTarget : 4000;
+  const tierScale = Number.isFinite(cfg.tierScale) ? cfg.tierScale : 1.8;
+  const t = Math.max(1, Math.floor(Number(tier) || 1));
+  return Math.round(baseTarget * Math.pow(tierScale, t - 1));
+}
+
 export function prestigeMult() {
-  return 1 + Math.max(0, (progress.tier || 1) - 1) * (0.5 + rawStat('prestigeBonus') * 0.2);
+  const bonusPerTier = Number.isFinite(CONFIG.prestige?.bonusPerTier) ? CONFIG.prestige.bonusPerTier : 0.5;
+  return 1 + Math.max(0, (progress.tier || 1) - 1) * (bonusPerTier + rawStat('prestigeBonus') * 0.2);
 }
 
 export function prestigeTarget() {
-  return 2500 * Math.max(1, progress.tier || 1);
+  return prestigeTargetForTier(progress.tier || 1);
 }
 
 export function boughtSkillCount() {
@@ -134,18 +260,74 @@ export function boughtSkillCount() {
 }
 
 export function canPrestige() {
-  return (progress.totalEarned || 0) >= prestigeTarget() || boughtSkillCount() >= 10;
+  const minSkills = Number.isFinite(CONFIG.prestige?.minSkills) ? CONFIG.prestige.minSkills : 14;
+  return (progress.totalEarned || 0) >= prestigeTarget() || boughtSkillCount() >= minSkills;
 }
 
 export function doPrestige() {
+  const startPts = Number.isFinite(CONFIG.prestige?.startPointsPerTier) ? CONFIG.prestige.startPointsPerTier : 3;
   progress.tier = (progress.tier || 1) + 1;
   progress.day = 1;
   progress.money = 0;
   progress.levels = { k0: 1 };
-  progress.points = (progress.tier - 1) * 3;
+  progress.points = (progress.tier - 1) * startPts;
   syncOwned();
   save();
   return progress.tier;
+}
+
+const MILESTONE_ORDER = ['b1', 'g5', 'b7', 'g8', 'r8', 'r7', 'r18', 'g11'];
+
+/**
+ * Findet den nächsten noch nicht gekauften Schlüssel-Meilenstein in sinnvoller Reihenfolge
+ * (Eimer → Förderband → Sauger-Kanone → Sammel-Bot → Schmelzofen → 2. Schredder → Presse → Überkopf-Kran → Prestige).
+ * @param {typeof progress} [prog=progress]
+ * @returns {{ id: string, name: string, icon: string, cost: number, remaining: number, pct: number, unit: 'Pkt'|'$' } | null}
+ */
+export function getNextMilestone(prog = progress) {
+  const p = prog || progress;
+  const levels = p && typeof p.levels === 'object' && p.levels ? p.levels : {};
+  const owned = p && p.owned instanceof Set ? p.owned : null;
+  const pts = Math.max(0, Number(p?.points) || 0);
+
+  for (const id of MILESTONE_ORDER) {
+    const s = SKILLS.find((k) => k.id === id);
+    if (!s) continue;
+    const isBought = (Number(levels[id]) || 0) > 0 || (owned ? owned.has(id) : false);
+    if (!isBought) {
+      const cost = Math.max(0, Number(s.cost) || 0);
+      const remaining = Math.max(0, cost - pts);
+      const pct = cost > 0 ? Math.max(0, Math.min(100, Math.round((pts / cost) * 100))) : 100;
+      return {
+        id: s.id,
+        name: s.name,
+        icon: s.icon || '',
+        cost,
+        remaining,
+        pct,
+        unit: 'Pkt',
+      };
+    }
+  }
+
+  const tier = Math.max(1, Math.floor(Number(p?.tier) || 1));
+  const target = prestigeTargetForTier(tier);
+  const earned = Math.max(0, Number(p?.totalEarned) || 0);
+  if (earned < target) {
+    const remaining = Math.max(0, target - earned);
+    const pct = target > 0 ? Math.max(0, Math.min(100, Math.round((earned / target) * 100))) : 100;
+    return {
+      id: 'prestige',
+      name: `Werk-Stufe ${tier + 1}`,
+      icon: '🏆',
+      cost: target,
+      remaining,
+      pct,
+      unit: '$',
+    };
+  }
+
+  return null;
 }
 
 /** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen (inkl. Prestige). */
