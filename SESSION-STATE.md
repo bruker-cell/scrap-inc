@@ -1,0 +1,37 @@
+# SESSION-STATE – SCHROTTWERK (`scrap-inc`)
+
+**Stand:** 2026-12-19 | **Letzter Code-Commit:** `2239c44` (`main`) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
+**Test-URLs:** `/` (Start), `/?demo=1` (alle Maschinen + Schrott), `/?tree=1` (Skilltree), `/?demo=1&tier=2` (Prestige-Theme)
+
+---
+
+## 1. Was bereits fertig & verifiziert ist
+- **Core-Gameplay & Meta-Progression:** Ego-Eimer → Sauger-Kanone mit Spiral-Saugwirbel, Schredder (1 & 2), Förderband, Sammel-Bots, Schmelzofen, Stahl-Presse, Überkopf-Kran mit Schienen/Greifer-Statemachine, 4 Tages-Events, 76-Knoten-Skilltree (4 Äste), Prestige-Ausbau („Werk-Stufe“) mit Hallen-Themes (`tier=1|2|3`).
+- **Balance & Spielgefühl:** Tage 1–5 + Prestige abgestimmt (`config.js`), kompakte **„Nächstes Ziel“**-Meilenstein-Karte unten links (`getNextMilestone` in `progress.js`), abklingender Kamera-Rückstoß/Micro-Shake bei Sauger/Schredder/Presse.
+- **Grafik & Postprocessing:** Echter offline `UnrealBloomPass` (`vendor/postprocessing/`), PBR-Normal-/Roughness-Maps (`visuals.js`), Stylized Rim-Light, satt cyan kalibrierte Sauger-Ringe (`tuneVacuumRingMaterial` + `tuneBloomPass`), Boden-Pfeile, Retro-Poster, Stromkästen.
+- **19 optimierte `.glb`-Modelle (alle HTTP 200):**
+  - **6 Blender-Hero-Modelle** (`assets/models/`, `tools/blender/build_hero_assets.py`): `vacuum_cannon.glb` (162 KB, 3.504 Tris), `shredder.glb` (222 KB, 4.204 Tris), `collector_bot.glb` (161 KB, 3.092 Tris), `furnace.glb` (130 KB, 2.242 Tris), `press.glb` (144 KB, 2.354 Tris), `crane_claw.glb` (172 KB, 3.516 Tris) — alle mit Bevels, BVH-Vertex-AO, Edge-Wear, prozeduralen Texturen (`<= 256 px`). Vorher/Nachher-Renders liegen in `assets/concepts/renders/`.
+  - **1 Blender-Schrott-Paket** (`assets/models/scrap_pack.glb`, 81 KB, `tools/blender/build_scrap_pack.py`): `ScrapCan`, `ScrapMotor`, `ScrapBoard`, `ScrapBitcoin` per 4 `InstancedMesh`es (Kapazität 260 je Typ) in `main.js`.
+  - **12 Kenney CC0-1.0 Hallen-Props** (`assets/models/cc0/`, alle `< 45 KB`, dokumentiert in `assets/models/cc0/LICENSES.md`): Fässer, Kisten, Palette, 2 animierte Roboterarme, Rohrventil, Orange/Grün-Container, Schrottmulde, Terminal, Warnleuchte.
+- **Komfort, UI & Technik:**
+  - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
+  - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
+  - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=12`.
+
+---
+
+## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
+- **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 19 GLBs + `favicon.svg` = 200).
+- **Performance (`renderer.info.render`):**
+  - Szenen-Pass: **135 Draw Calls** (Ziel `< 150`, vorher ~736), **61.024 Dreiecke**
+  - Inkl. Shadow-Pass: **178 Draw Calls**, **95.200 Dreiecke**
+  - Mobil (`390×844`): **88 Draw Calls** (Szenen-Pass), **52.764 Dreiecke**
+
+---
+
+## 3. Sinnvolle nächste Schritte (falls Paul weitermachen möchte)
+- **Spieltest & Feintuning:** Pauls eigenes Feedback aus den ersten 5 Tagen + Prestige einarbeiten (z. B. Kostenkurve, Sauger-Tempo, Event-Häufigkeit).
+- **Mehr Content / Endgame:** Weitere Werk-Stufen-Belohnungen, neue Tages-Events, kleine Erfolge/Statistiken (Gesamt-Schrott, gefundene Bitcoins, schnellster Tag) oder neue Spezial-Maschinen (z. B. Sortier-Weiche / Magnet-Brücke).
+- **Optionales KI-3D-Upgrade:** Falls Paul eigene `.glb`-Modelle aus den 3 Konzeptbildern (`assets/concepts/concept_*.png`) über Hugging Face TRELLIS/Hunyuan3D erstellt, einfach durch `tools/blender/optimize_glb.py` jagen und in `assets/models/` tauschen.
+- **Hinweis:** `THREE.PCFSoftShadowMap` wirft in Three.js r187 eine harmlose Deprecation-Warnung (kein Fehler) – bei Gelegenheit optional auf Standard-ShadowMap prüfen.

@@ -1,29 +1,66 @@
-# SCHROTTWERK (`scrap-inc`) – Regeln für KI-Agenten
+# SCHROTTWERK (`scrap-inc`) – Regeln für KI-Agenten (Gemini / Claude)
 
-Sprache: kurzes, einfaches Deutsch.
+Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
-## Projekt-Überblick
-3D-Fabrik-Incremental-Game mit Three.js (ES-Module, ohne Build-Schritt):
-- `index.html`: Einstieg, HUD und Upgrade-Overlay
-- `config.js`: Konstanten, Balance-Werte und Upgrade-Definitionen
-- `main.js`: Spiellogik, Steuerung, Loop und Audio
-- `visuals.js`: 3D-Halle, Schredder, Schrott und Effekte
-- `progress.js`: Speicherstand (`localStorage`) und Tagesfortschritt
-- `tree.js`: Upgrade-Baum / UI-Logik
-- `vendor/`: lokale Three.js-Dateien (kein CDN nötig)
+## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Cache-Buster (`main.js?v=12`)
+- `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
+- `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
+- `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten
+- `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration), `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
+- `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
+- `favicon.svg`: Industrielles Zahnrad/Blitz-Favicon
+- `vendor/`: Lokale Three.js r187 + `GLTFLoader.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `postprocessing/` (kein CDN!)
+- `assets/models/`: 6 Blender-Hero-Modelle + `scrap_pack.glb` (je `.glb` + `.blend`)
+- `assets/models/cc0/`: 12 optimierte Kenney CC0-1.0 Hallen-Props + `LICENSES.md`
+- `assets/concepts/`: 3 Konzeptbilder + `renders/` (Vorher/Nachher-PNGs)
+- `tools/blender/`: Headless-Blender-Skripte (`build_hero_assets.py`, `build_scrap_pack.py`, `optimize_glb.py`)
 
-## 7 feste Design-Regeln (Desktop-First)
-1. Ein Haupt-Werkzeug in Ego-Sicht (Eimer → Sauger-Kanone).
-2. Festes HUD (Geld + Zahlen-Feed, Tag + Event, Füllstand).
-3. Großer farbiger Skilltree mit „Nächster Tag“-Knopf.
-4. Kantiger Low-Poly-Look in Orange, Grün und Blau.
-5. Automatisierung als Belohnung (Förderband, Bots, zusätzliche Maschinen).
-6. Viel Zahlen-Feedback (gestapelte `+$`-Badges, Crits, Kombos, Bitcoins).
-7. Meta-Progression: gekaufte Upgrades bleiben aktiv, Prestige-Ausbau („Werk-Stufe“) bringt dauerhafte Multiplikatoren.
+## 2. 7 feste Design-Regeln (Desktop-First)
+1. **Ein Haupt-Werkzeug in Ego-Sicht** (Eimer → Sauger-Kanone).
+2. **Festes HUD** (Geld + Zahlen-Feed, Tag + Event, Füllstand, Meilenstein, Audio/Save).
+3. **Großer farbiger Skilltree** (76 Knoten, 4 Äste) mit „Nächster Tag“-Knopf.
+4. **Kantiger Low-Poly-Look** in Orange, Grün und Blau (Referenz: *Can ’Em All*, *Lost Bitcoin*, *One Man’s Trash*).
+5. **Automatisierung als Belohnung** (Förderband, Sammel-Bots, 2. Schredder, Schmelzofen, Presse, Überkopf-Kran).
+6. **Viel Zahlen-Feedback** (gestapelte `+$`-Badges, Crits, Kombos, Bitcoins, Micro-Shake).
+7. **Meta-Progression:** Gekaufte Upgrades bleiben aktiv; Prestige-Ausbau („Werk-Stufe“) bringt dauerhafte Multiplikatoren, Startpunkte und neue Hallen-Themes (`?tier=2|3`).
 
-## Vibecoding-Regeln
-- **Fehlerliste zuerst:** Lies `../obsidian-second-brain/KI-Programmierung Fehlerliste.md` (falls vorhanden) vor jeder Code-Änderung und wiederhole keinen dort dokumentierten Fehler.
-- **Starten und Anschauen:** Eine Syntaxprüfung ist kein Testlauf. Jede sichtbare Änderung im echten Browser (`1280×720`) starten, als Screenshot prüfen und auf Konsolenfehler testen.
-- **Performance messen:** Bei 3D-Änderungen `renderer.info.render.calls` und `renderer.info.render.triangles` messen, bevor etwas als flüssig gilt.
-- **Modular bleiben:** Logik, Balance (`config.js`), 3D-Darstellung (`visuals.js`) und UI (`tree.js`) getrennt halten; wo sinnvoll JSDoc-Typen ergänzen.
-- **Kleine Schritte & Gedächtnis:** Größere Änderungen erst planen, dann umsetzen und unabhängig prüfen (`game-build-and-review`). Bei langen Aufgaben Stand in `SESSION-STATE.md` festhalten (`game-checkpoint`).
+## 3. Blender-Pipeline & 3D-Asset-Regeln
+- **Umgebung:** Headless Blender 4.x (`blender --background --python <script>.py`). Für den glTF-Exporter muss `python3-numpy` installiert sein (`sudo apt-get install python3-numpy`).
+- **Hero-Modelle (`tools/blender/build_hero_assets.py`):**
+  - Exportiert `.glb` **und** `.blend` in `assets/models/` (`vacuum_cannon`, `shredder`, `collector_bot`, `furnace`, `press`, `crane_claw`).
+  - Stil: Chunky Low-Poly mit `Bevel` + Auto-Smooth, gebackenes Vertex-Color-AO + Edge-Wear (`COLOR_0`), kalibrierte Emissives für den Bloom.
+  - **Pflicht-Node-Namen (werden in `main.js` animiert – NICHT umbenennen!):**
+    - `vacuum_cannon.glb`: `MuzzleGlow` (Materialien `VacCyanGlow` / `VacMuzzleGlow`)
+    - `collector_bot.glb`: `Beacon`
+    - `press.glb`: `PressHead`
+    - `crane_claw.glb`: `CraneTrolley`, `CraneCable`, `CraneClaw`
+  - **Limits:** je Hero-Modell `<= 6000` Dreiecke (Kanone `<= 4000`), `.glb < 250 KB`, Texturen `<= 512 px`.
+- **Schrott-Paket (`tools/blender/build_scrap_pack.py`):**
+  - Exportiert `assets/models/scrap_pack.glb` (`< 120 KB`) mit exakt **4 einzelnen Root-Meshes** (zentriert auf `(0,0,0)`, Scale `(1,1,1)`, je `<= 450` Tris) für `InstancedMesh`:
+    - `ScrapCan`, `ScrapMotor`, `ScrapBoard`, `ScrapBitcoin`
+- **Externe CC0-Modelle (`tools/blender/optimize_glb.py`):**
+  - Nur echte **CC0 / Public-Domain**-Quellen (z. B. Kenney, Quaternius). Jede Datei in `assets/models/cc0/LICENSES.md` dokumentieren.
+  - Optimieren mit: `blender --background --python tools/blender/optimize_glb.py -- in.glb out.glb --tris 3500 --height <m> --max-tex 512` (`< 200 KB`).
+- **Sauberkeit:** Immer `.blend1`-Backups vor dem Commit löschen (`rm -f assets/models/*.blend1`).
+
+## 4. Performance-, Rendering- & Code-Regeln
+- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **135**).
+  - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
+  - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
+  - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.
+- **Bloom & Farben:** `tuneBloomPass(bloomPass)` (`threshold: 0.94`, `strength: 0.30`) und `tuneVacuumRingMaterial` nutzen, damit Cyan-Ringe satt Cyan bleiben und unter ACES nicht weiß ausbrennen.
+- **UI & Save:**
+  - **Kein `alert()` / `confirm()` / `prompt()`** – nur Inline-Modals/Toasts.
+  - Save-Kompatibilität (v1/v2/v3) und alle 76 bestehenden Node-IDs in `config.js` beibehalten.
+  - Nach Änderungen an JS-Dateien den Cache-Buster in `index.html` erhöhen (`main.js?v=N`).
+  - URL-Testparameter **`?demo=1`**, **`?tree=1`**, **`?demo=1&tier=2`** immer funktionsfähig halten.
+
+## 5. Vibecoding-, Test- & Git-Regeln
+- **Fehlerliste zuerst:** Falls vorhanden, `../obsidian-second-brain/KI-Programmierung Fehlerliste.md` vor jeder Änderung lesen und keinen dort dokumentierten Fehler wiederholen.
+- **Starten und Anschauen:** Eine Syntaxprüfung reicht nicht! Vor jeder Fertigmeldung:
+  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js`
+  2. Lokalen Server starten (`python3 -m http.server`) und im echten Browser (z. B. Playwright Chromium) bei **`1280×720`** und **`390×844`** auf `/`, `/?demo=1`, `/?tree=1`, `/?demo=1&tier=2` testen.
+  3. Prüfen: **0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler**, `renderer.info.render.calls < 150`, Screenshots visuell ansehen.
+- **Git-Workflow:** Kurze deutsche Commit-Nachrichten direkt auf `main` pushen (bei HTTP/2-Push-Fehler: `git -c http.version=HTTP/1.1 push origin main`).
+- **Übergabe-Gedächtnis:** Nach größeren Meilensteinen `SESSION-STATE.md` aktualisieren.
