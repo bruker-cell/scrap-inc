@@ -1,5 +1,5 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
-import { CONFIG, SKILLS } from './config.js';
+import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
 
 const KEY = 'schrottwerk-save-v1';
 const AUDIO_KEY = 'schrottwerk_audio_v1';
@@ -14,7 +14,29 @@ export const progress = {
   tierEarned: 0,          // Ertrag seit der letzten Werk-Stufe (für das Prestige-Ziel)
   levels: { k0: 1 },
   owned: new Set(['k0']), // Kompatibilität
+  stats: emptyStats(),    // Lebenszeit-Statistik (bleibt bei Werk-Stufe)
+  ach: [],                // freigeschaltete Erfolge (IDs)
 };
+
+function emptyStats() {
+  // fastestDay = Sekunden bis die Halle nach der letzten Lieferung leer war (0 = noch keine Zeit)
+  return { scrap: 0, bitcoins: 0, days: 0, bestDay: 0, fastestDay: 0 };
+}
+
+function cleanStats(raw) {
+  const out = emptyStats();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of Object.keys(out)) {
+    const n = Number(raw[k]);
+    if (Number.isFinite(n) && n > 0) out[k] = k === 'fastestDay' ? Math.round(n * 10) / 10 : Math.floor(n);
+  }
+  return out;
+}
+
+function cleanAch(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id) => typeof id === 'string' && ACHIEVEMENTS.some((a) => a.id === id)))];
+}
 
 function syncOwned() {
   progress.owned = new Set(Object.keys(progress.levels).filter((id) => progress.levels[id] > 0));
@@ -30,6 +52,8 @@ function buildSnapshot() {
     totalEarned: Math.max(Math.max(0, progress.money | 0), Math.floor(Number(progress.totalEarned) || 0)),
     tierEarned: Math.max(0, Math.floor(Number(progress.tierEarned) || 0)),
     levels: { ...progress.levels, k0: 1 },
+    stats: cleanStats(progress.stats),
+    ach: cleanAch(progress.ach),
   };
 }
 
@@ -87,7 +111,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach) },
   };
 }
 
@@ -98,6 +122,8 @@ function applyState(state) {
   progress.tier = state.tier;
   progress.totalEarned = state.totalEarned;
   progress.tierEarned = state.tierEarned;
+  progress.stats = cleanStats(state.stats);
+  progress.ach = cleanAch(state.ach);
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -337,6 +363,47 @@ export function getNextMilestone(prog = progress) {
   }
 
   return null;
+}
+
+/** Zählt ein fertig verarbeitetes Schrottteil (und ob es ein Lost-Bitcoin war). */
+export function recordScrap(item) {
+  const st = progress.stats || (progress.stats = emptyStats());
+  st.scrap += 1;
+  if (item && typeof item === 'object' && item.bitcoin) st.bitcoins += 1;
+}
+
+/** Trägt einen geschafften Tag ein: Tagesgeld und ggf. Zeit bis die Halle leer war (Sekunden). */
+export function recordDay(earned, clearSec) {
+  const st = progress.stats || (progress.stats = emptyStats());
+  st.days += 1;
+  st.bestDay = Math.max(st.bestDay, Math.floor(Math.max(0, Number(earned) || 0)));
+  const sec = Number(clearSec);
+  if (Number.isFinite(sec) && sec > 0 && (!st.fastestDay || sec < st.fastestDay)) st.fastestDay = Math.round(sec * 10) / 10;
+}
+
+function achValue(a) {
+  if (a.stat === 'tier') return progress.tier || 1;
+  return Number(progress.stats?.[a.stat]) || 0;
+}
+
+/** Fortschritt eines Erfolgs: { done, cur, goal }. */
+export function achievementState(a) {
+  const cur = achValue(a);
+  const done = (progress.ach || []).includes(a.id);
+  return { done, cur, goal: a.max !== undefined ? a.max : a.min };
+}
+
+/** Prüft alle Erfolge und gibt die neu freigeschalteten zurück. */
+export function checkAchievements() {
+  if (!Array.isArray(progress.ach)) progress.ach = [];
+  const fresh = [];
+  for (const a of ACHIEVEMENTS) {
+    if (progress.ach.includes(a.id)) continue;
+    const v = achValue(a);
+    const ok = a.max !== undefined ? (v > 0 && v < a.max) : v >= a.min;
+    if (ok) { progress.ach.push(a.id); fresh.push(a); }
+  }
+  return fresh;
 }
 
 /** Bucht verdientes Geld: zählt für den Gesamtertrag und für das Ziel der nächsten Werk-Stufe. */

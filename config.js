@@ -66,6 +66,21 @@ export const CONFIG = {
   },
 };
 
+// Erfolge: stat = Statistik-Feld, min = ab diesem Wert, max = höchstens (für Bestzeiten in Sekunden).
+export const ACHIEVEMENTS = [
+  { id: 'a_day1',    icon: '🏁', name: 'Erste Schicht',      desc: '1 Tag geschafft',                    stat: 'days',       min: 1 },
+  { id: 'a_days10',  icon: '📅', name: 'Stammbelegschaft',   desc: '10 Tage geschafft',                  stat: 'days',       min: 10 },
+  { id: 'a_scrap1',  icon: '🔩', name: 'Schrottsammler',     desc: '100 Teile verarbeitet',              stat: 'scrap',      min: 100 },
+  { id: 'a_scrap2',  icon: '🏗️', name: 'Schrottbaron',       desc: '1.000 Teile verarbeitet',            stat: 'scrap',      min: 1000 },
+  { id: 'a_scrap3',  icon: '👑', name: 'Schrottkönig',       desc: '10.000 Teile verarbeitet',           stat: 'scrap',      min: 10000 },
+  { id: 'a_btc1',    icon: '₿',  name: 'Erster Bitcoin',     desc: '1 Lost-Bitcoin gefunden',            stat: 'bitcoins',   min: 1 },
+  { id: 'a_btc2',    icon: '💾', name: 'Krypto-Jäger',       desc: '25 Lost-Bitcoins gefunden',          stat: 'bitcoins',   min: 25 },
+  { id: 'a_fast1',   icon: '⏱️', name: 'Pünktlich',          desc: 'Halle in unter 90 s leer geräumt',   stat: 'fastestDay', max: 90 },
+  { id: 'a_fast2',   icon: '⚡', name: 'Blitz-Schicht',      desc: 'Halle in unter 75 s leer geräumt',   stat: 'fastestDay', max: 75 },
+  { id: 'a_pay',     icon: '💰', name: 'Großer Zahltag',     desc: '$10.000 an einem Tag verdient',      stat: 'bestDay',    min: 10000 },
+  { id: 'a_tier2',   icon: '🏭', name: 'Werk-Ausbau',        desc: 'Werk-Stufe 2 erreicht',              stat: 'tier',       min: 2 },
+];
+
 export const TREE_SIZE = { width: 2600, height: 1800 };
 
 export const BRANCHES = {

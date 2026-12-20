@@ -339,6 +339,30 @@
   .save-btn.primary { background: #3fd17a; color: #102016; border-color: #d6ffe5; }
   .save-btn.accent { background: #f27d1a; color: #14171c; border-color: #ffe8c8; }
 
+  /* Erfolge & Statistik (Inline, nutzt die Save-Panel-Optik) */
+  #stats-modal {
+    position: fixed; inset: 0;
+    background: rgba(8, 10, 14, .78);
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+    z-index: 30;
+    pointer-events: auto;
+  }
+  #stats-modal[hidden], #save-modal[hidden] { display: none; }
+  #stats-modal .save-panel { width: min(94vw, 640px); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; }
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; margin-bottom: 12px; }
+  .stat-box { background: #0d1015; border: 2px solid #354152; border-radius: 8px; padding: 6px 9px; }
+  .stat-box b { display: block; font-size: 18px; color: #28d7ff; }
+  .stat-box span { font-size: 11px; font-weight: 800; color: #b7c2d0; }
+  .ach-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 5px; }
+  .ach { display: flex; align-items: center; gap: 9px; background: #0d1015; border: 2px solid #2a313c; border-radius: 8px; padding: 5px 9px; opacity: .55; }
+  .ach.done { opacity: 1; border-color: #ffd24a; }
+  .ach .ai { font-size: 20px; width: 26px; text-align: center; }
+  .ach .at { flex: 1; font-size: 12px; font-weight: 800; color: #b7c2d0; line-height: 1.25; }
+  .ach .at b { display: block; font-size: 13px; color: #f5f2e8; }
+  .ach .ap { font-size: 11px; font-weight: 900; color: #b7c2d0; white-space: nowrap; }
+  .ach.done .ap { color: #3fd17a; }
+
   /* Responsive nach Grundregeln */
   @media (max-width: 600px) {
     #money-wrap { top: 10px; left: 10px; gap: 6px; }
@@ -408,6 +432,7 @@
     <label class="vol-wrap" title="Lautstärke">
       <input id="vol-slider" type="range" min="0" max="100" value="70" aria-label="Lautstärke">
     </label>
+    <button id="btn-stats" class="tool-btn" type="button" title="Erfolge &amp; Statistik" aria-label="Erfolge und Statistik">🏆</button>
     <button id="btn-save" class="tool-btn" type="button" title="Spielstand exportieren / importieren">💾 Save</button>
   </div>
   <div id="event-badge" hidden>
@@ -451,6 +476,16 @@
     </div>
   </div>
 </div>
+<div id="stats-modal" hidden>
+  <div class="save-panel" role="dialog" aria-modal="true" aria-labelledby="stats-modal-title">
+    <div class="save-head">
+      <div class="save-title" id="stats-modal-title">🏆 ERFOLGE &amp; STATISTIK</div>
+      <button id="stats-close" class="save-close" type="button" aria-label="Schließen">✕</button>
+    </div>
+    <div class="stats-grid" id="stats-grid"></div>
+    <div class="ach-list" id="ach-list"></div>
+  </div>
+</div>
 <div id="overlay">
   <h1>SCHROTTWERK</h1>
   <div class="start-cta">KLICKEN ZUM STARTEN</div>
@@ -462,6 +497,6 @@
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<script type="module" src="./main.js?v=13"></script>
+<script type="module" src="./main.js?v=14"></script>
 </body>
 </html>
