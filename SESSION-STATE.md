@@ -1,6 +1,6 @@
 # SESSION-STATE – SCHROTTWERK (`scrap-inc`)
 
-**Stand:** 2026-12-19 | **Letzter Code-Commit:** `2239c44` (`main`) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
+**Stand:** 2026-12-20 | **Letzte Code-Commits:** `b7a9a6a` (Balance), `ba36397` (Erfolge) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
 **Test-URLs:** `/` (Start), `/?demo=1` (alle Maschinen + Schrott), `/?tree=1` (Skilltree), `/?demo=1&tier=2` (Prestige-Theme)
 
 ---
@@ -17,14 +17,21 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=12`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=14`.
+- **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
+- **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
+  - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
+  - `prestige.baseTarget` 4000 → 15000, und das Ziel zählt nur noch Ertrag seit der letzten Werk-Stufe (`progress.tierEarned`). Vorher war Werk-Stufe 2 schon an Tag 2 möglich und ab Stufe 3 sofort an Tag 1, weil `totalEarned` nie zurückgesetzt wurde. Jetzt: optimal Tag 4 je Stufe.
+  - Krypto-Welle +8 % → +4 % Bitcoin-Chance (`events.krypto.bonus`). Vorher ca. +90 % Tagesgeld, Schredder-Fieber nur +15 %.
+  - Nicht geändert (ohne Spieltest nicht belegbar): Sauger-Tempo, Event-Häufigkeit (jeden Tag ab Tag 2), Skill-Kosten.
+  - Auffällig, nicht geändert: Schredder-Tempo-Skills bringen kaum Geld, weil `settlePending` die Warteschlange am Tagesende sofort auszahlt.
 
 ---
 
 ## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
 - **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 19 GLBs + `favicon.svg` = 200).
 - **Performance (`renderer.info.render`):**
-  - Szenen-Pass: **135 Draw Calls** (Ziel `< 150`, vorher ~736), **61.024 Dreiecke**
+  - Szenen-Pass: **135 Draw Calls** (Ziel `< 150`, vorher ~736), **61.184 Dreiecke** (2026-12-20 nach Erfolge-Update)
   - Inkl. Shadow-Pass: **178 Draw Calls**, **95.200 Dreiecke**
   - Mobil (`390×844`): **88 Draw Calls** (Szenen-Pass), **52.764 Dreiecke**
 
@@ -32,6 +39,6 @@
 
 ## 3. Sinnvolle nächste Schritte (falls Paul weitermachen möchte)
 - **Spieltest & Feintuning:** Pauls eigenes Feedback aus den ersten 5 Tagen + Prestige einarbeiten (z. B. Kostenkurve, Sauger-Tempo, Event-Häufigkeit).
-- **Mehr Content / Endgame:** Weitere Werk-Stufen-Belohnungen, neue Tages-Events, kleine Erfolge/Statistiken (Gesamt-Schrott, gefundene Bitcoins, schnellster Tag) oder neue Spezial-Maschinen (z. B. Sortier-Weiche / Magnet-Brücke).
+- **Mehr Content / Endgame:** Weitere Werk-Stufen-Belohnungen, neue Tages-Events oder neue Spezial-Maschinen (z. B. Sortier-Weiche / Magnet-Brücke).
 - **Optionales KI-3D-Upgrade:** Falls Paul eigene `.glb`-Modelle aus den 3 Konzeptbildern (`assets/concepts/concept_*.png`) über Hugging Face TRELLIS/Hunyuan3D erstellt, einfach durch `tools/blender/optimize_glb.py` jagen und in `assets/models/` tauschen.
 - **Hinweis:** `THREE.PCFSoftShadowMap` wirft in Three.js r187 eine harmlose Deprecation-Warnung (kein Fehler) – bei Gelegenheit optional auf Standard-ShadowMap prüfen.
