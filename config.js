@@ -46,11 +46,12 @@ export const CONFIG = {
   // Skillpunkte nach jedem Tag
   tree: {
     pointsPerDay: 2,       // Grundpunkte
-    moneyPerPoint: 125,    // zusätzlich 1 Punkt pro so viel verdientes Geld
+    moneyPerPoint: 125,    // Geld-Einheit für Bonuspunkte
+    pointExponent: 0.6,    // Bonuspunkte = (Tagesgeld / moneyPerPoint) ^ pointExponent (1 = linear wie früher)
   },
   // Werk-Stufe (Prestige)
   prestige: {
-    baseTarget: 4000,      // Gesamtertrag für erste Werk-Stufe (Tage 4–5)
+    baseTarget: 15000,     // Ertrag seit letzter Werk-Stufe für die nächste (Tage 4–5)
     tierScale: 1.8,        // Faktor pro weiterer Werk-Stufe
     minSkills: 14,         // alternativ ab so vielen verschiedenen Skills
     bonusPerTier: 0.5,     // +50 % Basis-Multiplikator pro Werk-Stufe
@@ -60,7 +61,7 @@ export const CONFIG = {
   events: {
     gold:   { id: 'gold',   icon: '🌟', name: 'Gold-Lieferung',  desc: '+20 % Shiny-Chance',               color: '#ffd24a' },
     sturm:  { id: 'sturm',  icon: '🌪️', name: 'Sturm-Lieferung', desc: '+50 % Schrottteile pro Lieferung', color: '#3aa0ff' },
-    krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+8 % Lost-Bitcoin-Chance',         color: '#ff9c2a' },
+    krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+4 % Lost-Bitcoin-Chance',         color: '#ff9c2a', bonus: 0.04 },
     fieber: { id: 'fieber', icon: '🔥', name: 'Schredder-Fieber',desc: 'Schredder 30 % schneller',         color: '#ff5a4a' },
   },
 };

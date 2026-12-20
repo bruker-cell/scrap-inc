@@ -9,7 +9,7 @@ import { OutputPass } from './vendor/postprocessing/OutputPass.js';
 import { CONFIG } from './config.js';
 import {
   progress, load, save, stat, levelOf,
-  exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone,
+  exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
@@ -1604,7 +1604,7 @@ function makeProduct(kind, opts = {}) {
 function spawnDelivery() {
   const evId = state.event?.id;
   const evBoost = Math.max(1, stat('eventBoost') || 1);
-  const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? 0.08 * evBoost : 0);
+  const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? (CONFIG.events.krypto?.bonus ?? 0.08) * evBoost : 0);
   const shChance = (stat('shinyChance') || 0) + (evId === 'gold' ? 0.20 * evBoost : 0);
   const sturmBonus = 0.5 * evBoost;
   const basePieces = stat('pieces') || CONFIG.day.piecesPerDelivery;
@@ -3162,7 +3162,7 @@ function tick(dt) {
           state.comboTimer = 5.0;
         }
         state.money += payout;
-        progress.totalEarned = (progress.totalEarned || 0) + payout;
+        addEarned(payout);
         const isBtc = !!(item && item.bitcoin);
         popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
         pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
@@ -3268,7 +3268,7 @@ function tick(dt) {
           hasEventBonus = true;
         }
         state.money += payout;
-        progress.totalEarned = (progress.totalEarned || 0) + payout;
+        addEarned(payout);
         const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
         popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
         if (g.userData.bitcoin) {
@@ -3362,7 +3362,7 @@ function settlePending() {
   for (const g of state.belt) sum += g.userData.value || 0;
   for (const g of state.belt2) sum += g.userData.value || 0;
   state.money += sum;
-  progress.totalEarned = (progress.totalEarned || 0) + sum;
+  addEarned(sum);
   return sum;
 }
 function openTree() {
@@ -3375,13 +3375,13 @@ function openTree() {
   if (rate > 0) {
     const interest = Math.round(state.money * rate);
     state.money += interest;
-    progress.totalEarned = (progress.totalEarned || 0) + interest;
+    addEarned(interest);
   }
   const dayDone = progress.day;
   progress.day += 1;               // Tag zählt sofort als geschafft, damit ein Neuladen im Baum keine Punkte doppelt gibt
   progress.money = state.money;
   const earned = state.money - state.dayStartMoney;
-  const gained = CONFIG.tree.pointsPerDay + Math.floor(earned / CONFIG.tree.moneyPerPoint);
+  const gained = CONFIG.tree.pointsPerDay + Math.floor(Math.pow(Math.max(0, earned) / CONFIG.tree.moneyPerPoint, CONFIG.tree.pointExponent ?? 1));
   progress.points += gained;
   safeSave();
   document.exitPointerLock?.();

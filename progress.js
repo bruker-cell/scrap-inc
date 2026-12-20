@@ -11,6 +11,7 @@ export const progress = {
   points: 0,
   tier: 1,
   totalEarned: 0,
+  tierEarned: 0,          // Ertrag seit der letzten Werk-Stufe (für das Prestige-Ziel)
   levels: { k0: 1 },
   owned: new Set(['k0']), // Kompatibilität
 };
@@ -27,6 +28,7 @@ function buildSnapshot() {
     points: Math.max(0, progress.points | 0),
     tier: Math.max(1, progress.tier | 0),
     totalEarned: Math.max(Math.max(0, progress.money | 0), Math.floor(Number(progress.totalEarned) || 0)),
+    tierEarned: Math.max(0, Math.floor(Number(progress.tierEarned) || 0)),
     levels: { ...progress.levels, k0: 1 },
   };
 }
@@ -49,7 +51,8 @@ function validateAndMigrate(d) {
     numCheck(d.day, 1, 'day') ||
     numCheck(d.points, 0, 'points') ||
     numCheck(d.tier, 1, 'tier') ||
-    numCheck(d.totalEarned, 0, 'totalEarned');
+    numCheck(d.totalEarned, 0, 'totalEarned') ||
+    numCheck(d.tierEarned, 0, 'tierEarned');
   if (err) return { ok: false, error: err };
 
   if (d.levels !== undefined && (typeof d.levels !== 'object' || d.levels === null || Array.isArray(d.levels))) {
@@ -64,6 +67,10 @@ function validateAndMigrate(d) {
   const points = Math.max(0, Math.floor(Number(d.points) || 0));
   const tier = Math.max(1, Math.floor(Number(d.tier) || 1));
   const totalEarned = Math.max(money, Math.floor(Number(d.totalEarned) || 0));
+  // Alte Saves kennen tierEarned nicht: dann zählt wie früher der Gesamtertrag.
+  const tierEarned = d.tierEarned === undefined || d.tierEarned === null
+    ? totalEarned
+    : Math.min(totalEarned, Math.max(0, Math.floor(Number(d.tierEarned) || 0)));
   const levels = { k0: 1 };
 
   if (d.levels && typeof d.levels === 'object') {
@@ -80,7 +87,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, levels },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels },
   };
 }
 
@@ -90,6 +97,7 @@ function applyState(state) {
   progress.points = state.points;
   progress.tier = state.tier;
   progress.totalEarned = state.totalEarned;
+  progress.tierEarned = state.tierEarned;
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -261,7 +269,7 @@ export function boughtSkillCount() {
 
 export function canPrestige() {
   const minSkills = Number.isFinite(CONFIG.prestige?.minSkills) ? CONFIG.prestige.minSkills : 14;
-  return (progress.totalEarned || 0) >= prestigeTarget() || boughtSkillCount() >= minSkills;
+  return (progress.tierEarned || 0) >= prestigeTarget() || boughtSkillCount() >= minSkills;
 }
 
 export function doPrestige() {
@@ -269,6 +277,7 @@ export function doPrestige() {
   progress.tier = (progress.tier || 1) + 1;
   progress.day = 1;
   progress.money = 0;
+  progress.tierEarned = 0;
   progress.levels = { k0: 1 };
   progress.points = (progress.tier - 1) * startPts;
   syncOwned();
@@ -312,7 +321,7 @@ export function getNextMilestone(prog = progress) {
 
   const tier = Math.max(1, Math.floor(Number(p?.tier) || 1));
   const target = prestigeTargetForTier(tier);
-  const earned = Math.max(0, Number(p?.totalEarned) || 0);
+  const earned = Math.max(0, Number(p?.tierEarned) || 0);
   if (earned < target) {
     const remaining = Math.max(0, target - earned);
     const pct = target > 0 ? Math.max(0, Math.min(100, Math.round((earned / target) * 100))) : 100;
@@ -328,6 +337,17 @@ export function getNextMilestone(prog = progress) {
   }
 
   return null;
+}
+
+/** Bucht verdientes Geld: zählt für den Gesamtertrag und für das Ziel der nächsten Werk-Stufe. */
+export function addEarned(amount) {
+  const n = Math.max(0, Number(amount) || 0);
+  progress.totalEarned = (progress.totalEarned || 0) + n;
+  progress.tierEarned = (progress.tierEarned || 0) + n;
+}
+
+export function minSkillsForPrestige() {
+  return Number.isFinite(CONFIG.prestige?.minSkills) ? CONFIG.prestige.minSkills : 14;
 }
 
 /** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen (inkl. Prestige). */
