@@ -3,18 +3,18 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=14`)
-- `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=15`)
+- `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
 - `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)
 - `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
 - `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
 - `favicon.svg`: Industrielles Zahnrad/Blitz-Favicon
 - `vendor/`: Lokale Three.js r187 + `GLTFLoader.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `postprocessing/` (kein CDN!)
-- `assets/models/`: 6 Blender-Hero-Modelle + `scrap_pack.glb` (je `.glb` + `.blend`)
+- `assets/models/`: 7 Blender-Hero-Modelle inkl. `dropoff_pit.glb` + `scrap_pack.glb` (je `.glb` + `.blend`)
 - `assets/models/cc0/`: 12 optimierte Kenney CC0-1.0 Hallen-Props + `LICENSES.md`
 - `assets/concepts/`: 3 Konzeptbilder + `renders/` (Vorher/Nachher-PNGs)
-- `tools/blender/`: Headless-Blender-Skripte (`build_hero_assets.py`, `build_scrap_pack.py`, `optimize_glb.py`)
+- `tools/blender/`: Headless-Blender-Skripte (`build_hero_assets.py`, `build_scrap_pack.py`, `build_dropoff_pit.py`, `optimize_glb.py`)
 
 ## 2. 7 feste Design-Regeln (Desktop-First)
 1. **Ein Haupt-Werkzeug in Ego-Sicht** (Eimer → Sauger-Kanone).
@@ -28,13 +28,14 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 ## 3. Blender-Pipeline & 3D-Asset-Regeln
 - **Umgebung:** Headless Blender 4.x (`blender --background --python <script>.py`). Für den glTF-Exporter muss `python3-numpy` installiert sein (`sudo apt-get install python3-numpy`).
 - **Hero-Modelle (`tools/blender/build_hero_assets.py`):**
-  - Exportiert `.glb` **und** `.blend` in `assets/models/` (`vacuum_cannon`, `shredder`, `collector_bot`, `furnace`, `press`, `crane_claw`).
+  - Exportiert `.glb` **und** `.blend` in `assets/models/` (`vacuum_cannon`, `shredder`, `collector_bot`, `furnace`, `press`, `crane_claw`, `dropoff_pit`).
   - Stil: Chunky Low-Poly mit `Bevel` + Auto-Smooth, gebackenes Vertex-Color-AO + Edge-Wear (`COLOR_0`), kalibrierte Emissives für den Bloom.
   - **Pflicht-Node-Namen (werden in `main.js` animiert – NICHT umbenennen!):**
     - `vacuum_cannon.glb`: `MuzzleGlow` (Materialien `VacCyanGlow` / `VacMuzzleGlow`)
     - `collector_bot.glb`: `Beacon`
     - `press.glb`: `PressHead`
     - `crane_claw.glb`: `CraneTrolley`, `CraneCable`, `CraneClaw`
+    - `dropoff_pit.glb`: `PitRollerL`, `PitRollerR`, `PitGlowRingL`, `PitGlowRingR`, `PitGlowCore`, `PitBeacons`, `PitDisplayScreen`
   - **Limits:** je Hero-Modell `<= 6000` Dreiecke (Kanone `<= 4000`), `.glb < 250 KB`, Texturen `<= 512 px`.
 - **Schrott-Paket (`tools/blender/build_scrap_pack.py`):**
   - Exportiert `assets/models/scrap_pack.glb` (`< 120 KB`) mit exakt **4 einzelnen Root-Meshes** (zentriert auf `(0,0,0)`, Scale `(1,1,1)`, je `<= 450` Tris) für `InstancedMesh`:
@@ -45,7 +46,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - **Sauberkeit:** Immer `.blend1`-Backups vor dem Commit löschen (`rm -f assets/models/*.blend1`).
 
 ## 4. Performance-, Rendering- & Code-Regeln
-- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **135**).
+- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **147** inkl. Abgabe-Schacht).
   - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
   - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
   - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.

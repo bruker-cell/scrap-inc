@@ -9,15 +9,15 @@
 - **Core-Gameplay & Meta-Progression:** Ego-Eimer → Sauger-Kanone mit Spiral-Saugwirbel, Schredder (1 & 2), Förderband, Sammel-Bots, Schmelzofen, Stahl-Presse, Überkopf-Kran mit Schienen/Greifer-Statemachine, 4 Tages-Events, 76-Knoten-Skilltree (4 Äste), Prestige-Ausbau („Werk-Stufe“) mit Hallen-Themes (`tier=1|2|3`).
 - **Balance & Spielgefühl:** Tage 1–5 + Prestige abgestimmt (`config.js`), kompakte **„Nächstes Ziel“**-Meilenstein-Karte unten links (`getNextMilestone` in `progress.js`), abklingender Kamera-Rückstoß/Micro-Shake bei Sauger/Schredder/Presse.
 - **Grafik & Postprocessing:** Echter offline `UnrealBloomPass` (`vendor/postprocessing/`), PBR-Normal-/Roughness-Maps (`visuals.js`), Stylized Rim-Light, satt cyan kalibrierte Sauger-Ringe (`tuneVacuumRingMaterial` + `tuneBloomPass`), Boden-Pfeile, Retro-Poster, Stromkästen.
-- **19 optimierte `.glb`-Modelle (alle HTTP 200):**
-  - **6 Blender-Hero-Modelle** (`assets/models/`, `tools/blender/build_hero_assets.py`): `vacuum_cannon.glb` (162 KB, 3.504 Tris), `shredder.glb` (222 KB, 4.204 Tris), `collector_bot.glb` (161 KB, 3.092 Tris), `furnace.glb` (130 KB, 2.242 Tris), `press.glb` (144 KB, 2.354 Tris), `crane_claw.glb` (172 KB, 3.516 Tris) — alle mit Bevels, BVH-Vertex-AO, Edge-Wear, prozeduralen Texturen (`<= 256 px`). Vorher/Nachher-Renders liegen in `assets/concepts/renders/`.
+- **20 optimierte `.glb`-Modelle (alle HTTP 200):**
+  - **7 Blender-Hero-Modelle** (`assets/models/`, `tools/blender/build_hero_assets.py` + `build_dropoff_pit.py`): `vacuum_cannon.glb` (162 KB, 3.504 Tris), `shredder.glb` (222 KB, 4.204 Tris), `collector_bot.glb` (161 KB, 3.092 Tris), `furnace.glb` (130 KB, 2.242 Tris), `press.glb` (144 KB, 2.354 Tris), `crane_claw.glb` (172 KB, 3.516 Tris), `dropoff_pit.glb` (188 KB, 2.880 Tris, echtes Achteck-Bodenloch bei `(0, -2.2)`, Live-`CanvasTexture`-Zähler, Gegenlauf-Walzen, automatisches Einsaugen + `[E / LMB]`) — alle mit Bevels, BVH-Vertex-AO, Edge-Wear, prozeduralen Texturen (`<= 256 px`). Vorher/Nachher-Renders liegen in `assets/concepts/renders/`.
   - **1 Blender-Schrott-Paket** (`assets/models/scrap_pack.glb`, 81 KB, `tools/blender/build_scrap_pack.py`): `ScrapCan`, `ScrapMotor`, `ScrapBoard`, `ScrapBitcoin` per 4 `InstancedMesh`es (Kapazität 260 je Typ) in `main.js`.
   - **12 Kenney CC0-1.0 Hallen-Props** (`assets/models/cc0/`, alle `< 45 KB`, dokumentiert in `assets/models/cc0/LICENSES.md`): Fässer, Kisten, Palette, 2 animierte Roboterarme, Rohrventil, Orange/Grün-Container, Schrottmulde, Terminal, Warnleuchte.
 - **Komfort, UI & Technik:**
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=14`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=15`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -29,11 +29,11 @@
 ---
 
 ## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
-- **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 19 GLBs + `favicon.svg` = 200).
+- **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 20 GLBs + `favicon.svg` = 200).
 - **Performance (`renderer.info.render`):**
-  - Szenen-Pass: **135 Draw Calls** (Ziel `< 150`, vorher ~736), **61.184 Dreiecke** (2026-12-20 nach Erfolge-Update)
-  - Inkl. Shadow-Pass: **178 Draw Calls**, **95.200 Dreiecke**
-  - Mobil (`390×844`): **88 Draw Calls** (Szenen-Pass), **52.764 Dreiecke**
+  - Szenen-Pass (ohne Shadow-Update): **147 Draw Calls** (Ziel `< 150`), **63.852 Dreiecke**
+  - Inkl. Shadow-Pass: **198 Draw Calls**, **98.374 Dreiecke**
+  - Mobil (`390×844`): **0 Fehler**, Schacht + Display sauber im Bild
 
 ---
 
