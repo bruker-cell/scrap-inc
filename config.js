@@ -46,11 +46,12 @@ export const CONFIG = {
   // Skillpunkte nach jedem Tag
   tree: {
     pointsPerDay: 2,       // Grundpunkte
-    moneyPerPoint: 125,    // zusätzlich 1 Punkt pro so viel verdientes Geld
+    moneyPerPoint: 125,    // Geld-Einheit für Bonuspunkte
+    pointExponent: 0.6,    // Bonuspunkte = (Tagesgeld / moneyPerPoint) ^ pointExponent (1 = linear wie früher)
   },
   // Werk-Stufe (Prestige)
   prestige: {
-    baseTarget: 4000,      // Gesamtertrag für erste Werk-Stufe (Tage 4–5)
+    baseTarget: 15000,     // Ertrag seit letzter Werk-Stufe für die nächste (Tage 4–5)
     tierScale: 1.8,        // Faktor pro weiterer Werk-Stufe
     minSkills: 14,         // alternativ ab so vielen verschiedenen Skills
     bonusPerTier: 0.5,     // +50 % Basis-Multiplikator pro Werk-Stufe
@@ -60,10 +61,25 @@ export const CONFIG = {
   events: {
     gold:   { id: 'gold',   icon: '🌟', name: 'Gold-Lieferung',  desc: '+20 % Shiny-Chance',               color: '#ffd24a' },
     sturm:  { id: 'sturm',  icon: '🌪️', name: 'Sturm-Lieferung', desc: '+50 % Schrottteile pro Lieferung', color: '#3aa0ff' },
-    krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+8 % Lost-Bitcoin-Chance',         color: '#ff9c2a' },
+    krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+4 % Lost-Bitcoin-Chance',         color: '#ff9c2a', bonus: 0.04 },
     fieber: { id: 'fieber', icon: '🔥', name: 'Schredder-Fieber',desc: 'Schredder 30 % schneller',         color: '#ff5a4a' },
   },
 };
+
+// Erfolge: stat = Statistik-Feld, min = ab diesem Wert, max = höchstens (für Bestzeiten in Sekunden).
+export const ACHIEVEMENTS = [
+  { id: 'a_day1',    icon: '🏁', name: 'Erste Schicht',      desc: '1 Tag geschafft',                    stat: 'days',       min: 1 },
+  { id: 'a_days10',  icon: '📅', name: 'Stammbelegschaft',   desc: '10 Tage geschafft',                  stat: 'days',       min: 10 },
+  { id: 'a_scrap1',  icon: '🔩', name: 'Schrottsammler',     desc: '100 Teile verarbeitet',              stat: 'scrap',      min: 100 },
+  { id: 'a_scrap2',  icon: '🏗️', name: 'Schrottbaron',       desc: '1.000 Teile verarbeitet',            stat: 'scrap',      min: 1000 },
+  { id: 'a_scrap3',  icon: '👑', name: 'Schrottkönig',       desc: '10.000 Teile verarbeitet',           stat: 'scrap',      min: 10000 },
+  { id: 'a_btc1',    icon: '₿',  name: 'Erster Bitcoin',     desc: '1 Lost-Bitcoin gefunden',            stat: 'bitcoins',   min: 1 },
+  { id: 'a_btc2',    icon: '💾', name: 'Krypto-Jäger',       desc: '25 Lost-Bitcoins gefunden',          stat: 'bitcoins',   min: 25 },
+  { id: 'a_fast1',   icon: '⏱️', name: 'Pünktlich',          desc: 'Halle in unter 90 s leer geräumt',   stat: 'fastestDay', max: 90 },
+  { id: 'a_fast2',   icon: '⚡', name: 'Blitz-Schicht',      desc: 'Halle in unter 75 s leer geräumt',   stat: 'fastestDay', max: 75 },
+  { id: 'a_pay',     icon: '💰', name: 'Großer Zahltag',     desc: '$10.000 an einem Tag verdient',      stat: 'bestDay',    min: 10000 },
+  { id: 'a_tier2',   icon: '🏭', name: 'Werk-Ausbau',        desc: 'Werk-Stufe 2 erreicht',              stat: 'tier',       min: 2 },
+];
 
 export const TREE_SIZE = { width: 2600, height: 1800 };
 

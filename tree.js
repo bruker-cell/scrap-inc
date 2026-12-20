@@ -1,6 +1,6 @@
 // Skilltree-Oberfläche (HTML) im Blueprint-Stil mit Pan, Zoom, Stufen-Knoten und Meilenstein-Rauten.
 import { SKILLS, BRANCHES, TREE_SIZE } from './config.js';
-import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige } from './progress.js';
+import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige, minSkillsForPrestige } from './progress.js';
 
 const css = `
 #tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff;user-select:none}
@@ -276,7 +276,7 @@ function updatePrestigeButton() {
     prestigebtn.className = 'prestigebtn ready';
     prestigebtn.textContent = 'WERK AUSBAUEN (PRESTIGE)';
   } else {
-    const pct = Math.min(99, Math.floor(((progress.totalEarned || 0) / prestigeTarget()) * 100));
+    const pct = Math.min(99, Math.floor(((progress.tierEarned || 0) / prestigeTarget()) * 100));
     prestigebtn.className = 'prestigebtn';
     prestigebtn.textContent = `WERK AUSBAUEN (${pct}%)`;
   }
@@ -428,7 +428,7 @@ buybtn.addEventListener('click', () => {
 prestigebtn.addEventListener('click', () => {
   if (!canPrestige()) {
     const tier = progress.tier || 1;
-    info.innerHTML = `<b>🏭 Werk-Ausbau (Werk #${tier} → #${tier + 1})</b><br>Noch nicht bereit. Verdiene insgesamt <b>$${prestigeTarget().toLocaleString('de-DE')}</b> (aktuell $${(progress.totalEarned || 0).toLocaleString('de-DE')}) oder schalte <b>${boughtSkillCount()}/10</b> Skills frei.<br><span style="color:#ffd24a">Belohnung: dauerhaft +50 % Geld &amp; +3 Startpunkte pro Stufe!</span>`;
+    info.innerHTML = `<b>🏭 Werk-Ausbau (Werk #${tier} → #${tier + 1})</b><br>Noch nicht bereit. Verdiene in diesem Werk <b>$${prestigeTarget().toLocaleString('de-DE')}</b> (aktuell $${(progress.tierEarned || 0).toLocaleString('de-DE')}) oder schalte <b>${boughtSkillCount()}/${minSkillsForPrestige()}</b> Skills frei.<br><span style="color:#ffd24a">Belohnung: dauerhaft +50 % Geld &amp; +3 Startpunkte pro Stufe!</span>`;
     return;
   }
   if (!prestigeConfirm) {

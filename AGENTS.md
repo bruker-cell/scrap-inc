@@ -3,11 +3,11 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Cache-Buster (`main.js?v=12`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=14`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
-- `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten
-- `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration), `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
+- `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)
+- `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
 - `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
 - `favicon.svg`: Industrielles Zahnrad/Blitz-Favicon
 - `vendor/`: Lokale Three.js r187 + `GLTFLoader.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `postprocessing/` (kein CDN!)

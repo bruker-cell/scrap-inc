@@ -6,10 +6,11 @@ import { EffectComposer } from './vendor/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/postprocessing/OutputPass.js';
-import { CONFIG } from './config.js';
+import { CONFIG, ACHIEVEMENTS } from './config.js';
 import {
   progress, load, save, stat, levelOf,
-  exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone,
+  exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
+  recordScrap, recordDay, checkAchievements, achievementState,
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
@@ -1604,7 +1605,7 @@ function makeProduct(kind, opts = {}) {
 function spawnDelivery() {
   const evId = state.event?.id;
   const evBoost = Math.max(1, stat('eventBoost') || 1);
-  const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? 0.08 * evBoost : 0);
+  const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? (CONFIG.events.krypto?.bonus ?? 0.08) * evBoost : 0);
   const shChance = (stat('shinyChance') || 0) + (evId === 'gold' ? 0.20 * evBoost : 0);
   const sturmBonus = 0.5 * evBoost;
   const basePieces = stat('pieces') || CONFIG.day.piecesPerDelivery;
@@ -1885,6 +1886,8 @@ const state = {
   recoil: 0,
   event: null,
   deliveryTimes: [],
+  dayClock: 0,                      // Sekunden seit Tagesbeginn (läuft auch nach Feierabend weiter)
+  clearSec: 0,                      // wann die Halle nach der letzten Lieferung leer war (0 = noch nicht)
 };
 const shredderSlots = [
   { qKey: 'queue', cKey: 'current', bKey: 'busy', beltKey: 'belt' },
@@ -1949,6 +1952,7 @@ updateMilestoneHud(true);
 
 function startDay(forcedEventId = null) {
   state.time = 0; state.nextDelivery = 0;
+  state.dayClock = 0; state.clearSec = 0;
   const evMap = CONFIG.events || {};
   const evKeys = Object.keys(evMap);
   if (forcedEventId && evMap[forcedEventId]) {
@@ -2206,8 +2210,75 @@ syncFactoryUpgrades();
 
 // ---------- Komfort-HUD: Audio & Save Export/Import (ohne alert/confirm) ----------
 function isSaveModalOpen() {
+  // gilt für beide Inline-Fenster (Save und Erfolge): Spiel pausiert, Tasten gehen ins Fenster
   const modal = $('save-modal');
-  return Boolean(modal && !modal.hidden);
+  const stats = $('stats-modal');
+  return Boolean((modal && !modal.hidden) || (stats && !stats.hidden));
+}
+
+// ---------- Erfolge & Statistik ----------
+function countScrap(item) {
+  recordScrap(item);
+  announceAchievements(checkAchievements());
+}
+
+function announceAchievements(list) {
+  if (!list || !list.length) return;
+  for (const a of list) pushMoneyFeed(`🏆 ERFOLG: ${a.icon} ${a.name}`, 'event');
+  if (state.phase !== 'tree') banner(`🏆 Erfolg: ${list[0].name}`, 3);
+  blip(880, 0.18, 0.1);
+  safeSave();
+}
+
+function renderStatsModal() {
+  const st = progress.stats || {};
+  const rows = [
+    ['Schrott verarbeitet', (st.scrap || 0).toLocaleString('de-DE')],
+    ['Lost-Bitcoins', (st.bitcoins || 0).toLocaleString('de-DE')],
+    ['Schnellster Tag', st.fastestDay ? fmtClock(st.fastestDay) : '–'],
+    ['Bester Tag', '$' + (st.bestDay || 0).toLocaleString('de-DE')],
+    ['Tage geschafft', (st.days || 0).toLocaleString('de-DE')],
+    ['Gesamt verdient', '$' + Math.floor(progress.totalEarned || 0).toLocaleString('de-DE')],
+  ];
+  const grid = $('stats-grid');
+  grid.replaceChildren(...rows.map(([label, val]) => {
+    const box = document.createElement('div'); box.className = 'stat-box';
+    const b = document.createElement('b'); b.textContent = val;
+    const s = document.createElement('span'); s.textContent = label;
+    box.append(b, s); return box;
+  }));
+  const list = $('ach-list');
+  const done = ACHIEVEMENTS.filter((a) => achievementState(a).done).length;
+  $('stats-modal-title').textContent = `🏆 ERFOLGE ${done}/${ACHIEVEMENTS.length}`;
+  list.replaceChildren(...ACHIEVEMENTS.map((a) => {
+    const s = achievementState(a);
+    const row = document.createElement('div'); row.className = 'ach' + (s.done ? ' done' : '');
+    const ic = document.createElement('div'); ic.className = 'ai'; ic.textContent = a.icon;
+    const tx = document.createElement('div'); tx.className = 'at';
+    const nm = document.createElement('b'); nm.textContent = a.name;
+    tx.append(nm, document.createTextNode(a.desc));
+    const pr = document.createElement('div'); pr.className = 'ap';
+    if (s.done) pr.textContent = '✓';
+    else if (a.max !== undefined) pr.textContent = s.cur ? fmtClock(s.cur) : '–';
+    else pr.textContent = `${Math.min(s.cur, s.goal).toLocaleString('de-DE')}/${s.goal.toLocaleString('de-DE')}`;
+    row.append(ic, tx, pr); return row;
+  }));
+}
+
+function openStatsModal() {
+  const modal = $('stats-modal');
+  if (!modal) return;
+  mouseDown = false;
+  updateVacuumAudio(false);
+  for (const k in keys) keys[k] = false;
+  document.exitPointerLock?.();
+  renderStatsModal();
+  modal.hidden = false;
+}
+
+function closeStatsModal() {
+  const modal = $('stats-modal');
+  if (modal) modal.hidden = true;
 }
 
 function setSaveStatus(msg, kind = '') {
@@ -2266,7 +2337,21 @@ $('vol-slider')?.addEventListener('input', (e) => {
 });
 $('btn-save')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  closeStatsModal();
   openSaveModal();
+});
+$('btn-stats')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeSaveModal();
+  openStatsModal();
+});
+$('stats-close')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeStatsModal();
+});
+$('stats-modal')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (e.target === $('stats-modal')) closeStatsModal();
 });
 $('save-close')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -2318,6 +2403,7 @@ let vacFireTimer = 0;
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && isSaveModalOpen()) {
     closeSaveModal();
+    closeStatsModal();
     return;
   }
   const tag = e.target?.tagName;
@@ -2533,6 +2619,14 @@ function tick(dt) {
   camera.rotation.set(player.pitch + state.recoil, player.yaw, shR);
 
   // Tag und Lieferungen
+  if (state.phase === 'day' || state.phase === 'evening') {
+    state.dayClock += dt;
+    if (!state.clearSec && state.deliveryTimes.length && state.nextDelivery >= state.deliveryTimes.length &&
+        state.announceLeft <= 0 && floorScrap.length === 0 && flyingProjectiles.length === 0 && state.bucket.length === 0) {
+      state.clearSec = state.dayClock;
+      pushMoneyFeed(`⏱️ HALLE LEER: ${fmtClock(state.clearSec)}`, 'event');
+    }
+  }
   if (state.phase === 'day') {
     state.time += dt;
     if (state.time >= stat('dayLength')) {
@@ -3162,7 +3256,8 @@ function tick(dt) {
           state.comboTimer = 5.0;
         }
         state.money += payout;
-        progress.totalEarned = (progress.totalEarned || 0) + payout;
+        addEarned(payout);
+        countScrap(item);
         const isBtc = !!(item && item.bitcoin);
         popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
         pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
@@ -3210,6 +3305,7 @@ function tick(dt) {
           isCrit = true;
         }
         if (state.combo > 0 && stat('comboBonus') > 0) state.comboTimer = Math.max(state.comboTimer, 5.0);
+        countScrap(item);
         const g = makeProduct(itemProduct(item), { crit: isCrit, shiny: !!(item && item.shiny), bitcoin: !!(item && item.bitcoin) });
         g.position.set(sh.x, 0.62, sh.beltZ0 + 0.5);
         g.userData.value = val;
@@ -3268,7 +3364,7 @@ function tick(dt) {
           hasEventBonus = true;
         }
         state.money += payout;
-        progress.totalEarned = (progress.totalEarned || 0) + payout;
+        addEarned(payout);
         const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
         popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
         if (g.userData.bitcoin) {
@@ -3352,6 +3448,9 @@ function settlePending() {
   const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
   const v = (item) => Math.round(itemBaseValue(item) * valMult);
   let sum = 0;
+  for (const item of [...state.queue, ...state.queue2, state.current, state.current2, ...state.pressQueue, state.pressCurrent, ...crane.carrying]) {
+    if (item) recordScrap(item);
+  }
   for (const item of state.queue) sum += v(item);
   for (const item of state.queue2) sum += v(item);
   if (state.current) sum += v(state.current);
@@ -3362,7 +3461,7 @@ function settlePending() {
   for (const g of state.belt) sum += g.userData.value || 0;
   for (const g of state.belt2) sum += g.userData.value || 0;
   state.money += sum;
-  progress.totalEarned = (progress.totalEarned || 0) + sum;
+  addEarned(sum);
   return sum;
 }
 function openTree() {
@@ -3375,14 +3474,16 @@ function openTree() {
   if (rate > 0) {
     const interest = Math.round(state.money * rate);
     state.money += interest;
-    progress.totalEarned = (progress.totalEarned || 0) + interest;
+    addEarned(interest);
   }
   const dayDone = progress.day;
   progress.day += 1;               // Tag zählt sofort als geschafft, damit ein Neuladen im Baum keine Punkte doppelt gibt
   progress.money = state.money;
   const earned = state.money - state.dayStartMoney;
-  const gained = CONFIG.tree.pointsPerDay + Math.floor(earned / CONFIG.tree.moneyPerPoint);
+  const gained = CONFIG.tree.pointsPerDay + Math.floor(Math.pow(Math.max(0, earned) / CONFIG.tree.moneyPerPoint, CONFIG.tree.pointExponent ?? 1));
   progress.points += gained;
+  recordDay(earned, state.clearSec);
+  announceAchievements(checkAchievements());
   safeSave();
   document.exitPointerLock?.();
   $('fade').style.opacity = 0;
@@ -3404,6 +3505,8 @@ function openTree() {
       resetCrane();
       syncFactoryUpgrades();
       syncTierTheme();
+      announceAchievements(checkAchievements());
+      safeSave();
     },
   });
 }
@@ -3467,7 +3570,7 @@ window.__game = {
   state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades,
   shredders, furnace, press, bots, craneRails, crane, upperWallMats, lowerWallMats,
   syncTierTheme, activeTier, renderer, composer, bloomPass, addShake, addRecoil, heroTemplates, vacuumModel, cc0Props, cc0Colliders,
-  scrapInstancing, syncScrapInstances, updateMilestoneHud, openSaveModal, closeSaveModal,
+  scrapInstancing, syncScrapInstances, updateMilestoneHud, openSaveModal, closeSaveModal, openStatsModal, closeStatsModal,
   get audioPrefs() { return audioPrefs; },
   get ambience() { return ambience; },
   setAudioMuted, setAudioVolume,
