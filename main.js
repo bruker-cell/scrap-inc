@@ -1967,7 +1967,7 @@ function startDay(forcedEventId = null) {
   updateEventHud();
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
-  for (let i = 0; i < n; i++) state.deliveryTimes.push(((i + 0.4) / n) * stat('dayLength') * 0.8);
+  for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap'));
 }
 startDay();
 
@@ -2629,10 +2629,11 @@ function tick(dt) {
   }
   if (state.phase === 'day') {
     state.time += dt;
-    if (state.time >= stat('dayLength')) {
+    // Kein Timer: Der Tag endet, sobald die letzte Lieferung in der Halle gelandet ist.
+    if (state.nextDelivery >= state.deliveryTimes.length && state.announceLeft <= 0) {
       state.phase = 'evening';
       state.elevOpen = true;
-      banner('Tag vorbei! Füll noch Maschinen auf, dann nimm den Aufzug links.', 8);
+      banner('Letzte Lieferung ist da! Räum noch auf, dann nimm den Aufzug links.', 8);
       blip(330, 0.4);
     }
     const i = state.nextDelivery;
@@ -3419,7 +3420,8 @@ function tick(dt) {
   } else {
     $('combo').hidden = true;
   }
-  $('clock').textContent = fmtClock(stat('dayLength') - state.time);
+  const arrived = state.nextDelivery - (state.announceLeft > 0 ? 1 : 0);
+  $('clock').textContent = state.phase === 'day' ? `📦 ${arrived}/${state.deliveryTimes.length}` : '🛗 AUFZUG';
   $('day-num').textContent = 'TAG ' + state.day;
   const slots = bucketSlots();
   $('bcount').textContent = slots + '/' + stat('slots');

@@ -218,7 +218,7 @@ const base = () => ({
   valueMult: 1,
   deliveries: CONFIG.day.deliveries,
   pieces: CONFIG.day.piecesPerDelivery,
-  dayLength: CONFIG.day.lengthSec,
+  deliveryGap: CONFIG.day.deliveryGapSec,
   magnetRadius: 0,
   vacuumPower: 0,
   vacuumCone: 1,

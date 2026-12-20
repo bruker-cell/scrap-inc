@@ -1,7 +1,8 @@
 // Alle Spielwerte und der Skilltree an einer Stelle. Zum Balancen nur hier etwas ändern.
 export const CONFIG = {
   day: {
-    lengthSec: 90,         // Länge eines Tages in Sekunden
+    firstDeliverySec: 6,   // erste Lieferung nach so vielen Sekunden
+    deliveryGapSec: 25,    // Abstand zwischen zwei Lieferungen (kein Tages-Timer mehr: Tag endet nach der letzten Lieferung)
     deliveries: 3,         // Lieferungen pro Tag (später bis 10)
     announceSec: 4,        // so lange läuft der Ton, bevor das Tor aufgeht
     piecesPerDelivery: 10, // Schrottteile pro Lieferung
@@ -140,7 +141,7 @@ export const SKILLS = [
   // ---------- GRÜN: LIEFERUNG, AUTOMATIK & KRAN (Oben, 17 Knoten) ----------
   { id: 'g1',  branch: 'gruen', icon: '🚚', name: 'Zweite Schicht',     desc: '+1 Lieferung pro Tag',                                   cost: 1, costStep: 1, max: 3, req: ['k0'],         x: 1300, y: 720,  effect: { stat: 'deliveries', add: 1 } },
   { id: 'g2',  branch: 'gruen', icon: '📦', name: 'Größere Ladung',     desc: '+3 Schrottteile pro Lieferung',                          cost: 1, costStep: 1, max: 4, req: ['g1'],         x: 1130, y: 610,  effect: { stat: 'pieces', add: 3 } },
-  { id: 'g3',  branch: 'gruen', icon: '⏱️', name: 'Längerer Tag',       desc: '+25 Sekunden pro Tag',                                   cost: 1, costStep: 1, max: 4, req: ['g1'],         x: 1470, y: 610,  effect: { stat: 'dayLength', add: 25 } },
+  { id: 'g3',  branch: 'gruen', icon: '⏱️', name: 'Express-Lieferung',  desc: 'Lieferungen kommen 15 % schneller nacheinander',         cost: 1, costStep: 1, max: 4, req: ['g1'],         x: 1470, y: 610,  effect: { stat: 'deliveryGap', mul: 0.85 } },
   { id: 'g4',  branch: 'gruen', icon: '🚛', name: 'Nachtlieferung',     desc: '+2 Lieferungen pro Tag',                                 cost: 2, costStep: 2, max: 3, req: ['g2'],         x: 960,  y: 490,  effect: { stat: 'deliveries', add: 2 } },
   { id: 'g5',  branch: 'gruen', icon: '🛤️', name: 'Förderband',         desc: 'MEILENSTEIN: Band rollt Schrott Richtung Schredder',     cost: 3,              max: 1, req: ['g2','g3'],    shape: 'diamond', x: 1300, y: 490,  effect: { stat: 'conveyorSpeed', add: 1 } },
   { id: 'g6',  branch: 'gruen', icon: '🏗️', name: 'Schwerlast-LKW',     desc: '+6 Schrottteile pro Lieferung',                          cost: 2, costStep: 2, max: 3, req: ['g3'],         x: 1640, y: 490,  effect: { stat: 'pieces', add: 6 } },
@@ -180,6 +181,6 @@ export const SKILLS = [
   { id: 'x6',  branch: 'rot',   icon: '🔥', name: 'Kran-Ofen-Linie',  desc: '+20 % Schmelzofen-Wertbonus (Rot/Grün-Brücke)',           cost: 4, costStep: 3, max: 2, req: ['r8','g6'],    x: 1850, y: 480,  effect: { stat: 'furnaceBonus', add: 0.2 } },
   { id: 'x3',  branch: 'gelb',  icon: '💳', name: 'Schrott-Rabatt',   desc: '+20 % Verkaufswert pro Stufe',                            cost: 2, costStep: 2, max: 2, req: ['b3','y2'],    x: 960,  y: 1170, effect: { stat: 'valueMult', add: 0.20 } },
   { id: 'x7',  branch: 'gelb',  icon: '🧲', name: 'Schatz-Magnet',    desc: '+3 % Lost-Bitcoin-Chance (Blau/Gelb-Brücke)',             cost: 4, costStep: 3, max: 2, req: ['b10','y4'],   x: 750,  y: 1340, effect: { stat: 'bitcoinChance', add: 0.03 } },
-  { id: 'x4',  branch: 'rot',   icon: '🔋', name: 'Reststrom-Akku',   desc: '+20 s Tageslänge & +10 % Schreddertempo',                 cost: 2, costStep: 2, max: 2, req: ['r3','y3'],    x: 1640, y: 1170, effect: { stat: 'dayLength', add: 20 } },
+  { id: 'x4',  branch: 'rot',   icon: '🔋', name: 'Reststrom-Akku',   desc: 'Schredder 10 % schneller pro Stufe',                       cost: 2, costStep: 2, max: 2, req: ['r3','y3'],    x: 1640, y: 1170, effect: { stat: 'secondsPerPiece', mul: 0.9 } },
   { id: 'x8',  branch: 'rot',   icon: '⚡', name: 'Krypto-Schmelze',  desc: '+25 % Event-Verstärkung (Rot/Gelb-Brücke)',               cost: 4, costStep: 3, max: 2, req: ['r10','y6'],   x: 1850, y: 1340, effect: { stat: 'eventBoost', add: 0.25 } },
 ];
