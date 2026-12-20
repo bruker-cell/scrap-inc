@@ -319,10 +319,22 @@ const ROOM = { x: 12, z: 15, h: 10 };
 const GATE = { w: 6, h: 4.5 };
 const EL = { w: 3.2, h: 3.4 };   // Aufzug in der Westwand
 
+const PIT = {
+  x: 0,
+  z: -2.2,
+  inradius: 1.85,
+  holeRadius: 1.94,      // leicht kleiner als 2.0024 m Umkreisradius, damit der innere blaue Kragen den Schnitt sauber abdeckt
+  outerRadius: 2.76,
+  playerColRadius: 2.25,
+  suckRadius: 1.90,
+  standX: 3.10,
+  standZ: 0.82,
+};
+
 const upperWallMats = [];
 const lowerWallMats = [];
 (function buildRoom() {
-  // Boden: Beton mit Flecken + PBR Normal- & Roughness-Map
+  // Boden: Beton mit Flecken + PBR Normal- & Roughness-Map + echtem Achteck-Loch für den Abgabe-Schacht (1 Draw Call)
   const tex = concreteTexture();
   tex.repeat.set(ROOM.x / 2, ROOM.z / 2);
   const floorNormal = concreteNormalTexture().clone();
@@ -331,8 +343,32 @@ const lowerWallMats = [];
   const floorRough = concreteRoughnessTexture().clone();
   floorRough.needsUpdate = true;
   floorRough.repeat.set(ROOM.x / 2, ROOM.z / 2);
+  const floorShape = new THREE.Shape();
+  floorShape.moveTo(-ROOM.x, -ROOM.z);
+  floorShape.lineTo(ROOM.x, -ROOM.z);
+  floorShape.lineTo(ROOM.x, ROOM.z);
+  floorShape.lineTo(-ROOM.x, ROOM.z);
+  floorShape.closePath();
+  // Flachkantiges regelmäßiges Achteck (Ecken bei 22.5° + k*45°). Durch rotation.x = -PI/2 ist lokales y = -world.z.
+  const pitHole = new THREE.Path();
+  const hx = PIT.x;
+  const hy = -PIT.z;
+  for (let k = 0; k < 8; k++) {
+    const a = Math.PI / 8 + (k * Math.PI) / 4;
+    const vx = hx + Math.cos(a) * PIT.holeRadius;
+    const vy = hy + Math.sin(a) * PIT.holeRadius;
+    if (k === 0) pitHole.moveTo(vx, vy);
+    else pitHole.lineTo(vx, vy);
+  }
+  pitHole.closePath();
+  floorShape.holes.push(pitHole);
+  const floorGeo = new THREE.ShapeGeometry(floorShape);
+  const floorUv = floorGeo.attributes.uv;
+  for (let i = 0; i < floorUv.count; i++) {
+    floorUv.setXY(i, (floorUv.getX(i) + ROOM.x) / (ROOM.x * 2), (floorUv.getY(i) + ROOM.z) / (ROOM.z * 2));
+  }
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROOM.x * 2, ROOM.z * 2),
+    floorGeo,
     new THREE.MeshStandardMaterial({
       map: tex,
       normalMap: floorNormal,
@@ -446,7 +482,7 @@ let elevLamp;
 })();
 
 // Deko, Lichtschacht, Staub, Partikel
-const propColliders = buildProps(scene, { ROOM, GATE, EL });
+const propColliders = buildProps(scene, { ROOM, GATE, EL, PIT });
 function syncTierTheme() {
   applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
 }
@@ -1309,6 +1345,211 @@ hallConveyorGroup.rotation.y = Math.atan2(hallBeltDx, hallBeltDz);
 hallConveyorGroup.visible = false;
 scene.add(hallConveyorGroup);
 
+// ---------- Großer achteckiger Abgabe-Schacht (dropoff_pit.glb + Fallback) ----------
+const pitDisplayCanvas = document.createElement('canvas');
+pitDisplayCanvas.width = 256;
+pitDisplayCanvas.height = 128;
+const pitDisplayCtx = pitDisplayCanvas.getContext('2d');
+const pitDisplayTex = new THREE.CanvasTexture(pitDisplayCanvas);
+pitDisplayTex.colorSpace = THREE.SRGBColorSpace;
+pitDisplayTex.flipY = false;
+pitDisplayTex.anisotropy = 4;
+let lastPitDisplayKey = '';
+function updatePitDisplay(count = 0, earned = 0, force = false) {
+  const key = `${count}|${earned}`;
+  if (!force && key === lastPitDisplayKey) return;
+  lastPitDisplayKey = key;
+  const g = pitDisplayCtx;
+  g.fillStyle = '#0c121a';
+  g.fillRect(0, 0, 256, 128);
+  g.strokeStyle = '#28d7ff';
+  g.lineWidth = 6;
+  g.strokeRect(5, 5, 246, 118);
+  // Dezente Status-Kopfzeile
+  g.fillStyle = '#152534';
+  g.fillRect(8, 8, 240, 30);
+  g.fillStyle = '#28d7ff';
+  g.font = '900 18px "Trebuchet MS", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('SCHACHT', 128, 23);
+  // Teile-Anzahl
+  g.fillStyle = '#f5f2e8';
+  g.font = '900 28px "Trebuchet MS", Arial, sans-serif';
+  g.fillText(`${count} ${count === 1 ? 'TEIL' : 'TEILE'}`, 128, 62);
+  // Verdiente Summe
+  g.fillStyle = '#ffd24a';
+  g.font = '900 32px "Trebuchet MS", Arial, sans-serif';
+  g.fillText(`+$${Number(earned || 0).toLocaleString('de-DE')}`, 128, 99);
+  pitDisplayTex.needsUpdate = true;
+}
+updatePitDisplay(0, 0, true);
+
+const dropoffPit = (() => {
+  const root = new THREE.Group();
+  root.position.set(PIT.x, 0, PIT.z);
+  scene.add(root);
+
+  // Unsichtbarer Raycast-Treffer über der Schacht-Öffnung
+  const hit = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.15, 2.15, 0.5, 8),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hit.position.set(0, 0.25, 0);
+  hit.userData.pit = true;
+  root.add(hit);
+
+  // Prozeduraler Fallback (wird beim Laden von dropoff_pit.glb ausgeblendet)
+  const procGroup = new THREE.Group();
+  const procWalls = new THREE.Mesh(
+    new THREE.CylinderGeometry(PIT.inradius, PIT.inradius, 1.75, 8, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0x1b232d, roughness: 0.78, metalness: 0.45, side: THREE.BackSide })
+  );
+  procWalls.position.y = -0.875;
+  procGroup.add(procWalls);
+  const procFloor = new THREE.Mesh(
+    new THREE.CircleGeometry(PIT.inradius, 8),
+    new THREE.MeshStandardMaterial({ color: 0x12151a, emissive: 0xff6e14, emissiveIntensity: 0.45, roughness: 0.9 })
+  );
+  procFloor.rotation.x = -Math.PI / 2;
+  procFloor.position.y = -1.72;
+  procGroup.add(procFloor);
+  const procRim = new THREE.Mesh(
+    new THREE.RingGeometry(PIT.inradius, PIT.outerRadius, 8),
+    new THREE.MeshStandardMaterial({ color: 0x2b6eb5, roughness: 0.55, metalness: 0.35 })
+  );
+  procRim.rotation.x = -Math.PI / 2;
+  procRim.position.y = 0.04;
+  procGroup.add(procRim);
+  const procRollerGeo = new THREE.CylinderGeometry(0.32, 0.32, 2.8, 10);
+  procRollerGeo.rotateX(Math.PI / 2);
+  const procRollerMat = new THREE.MeshStandardMaterial({ color: 0x5c6672, roughness: 0.4, metalness: 0.75 });
+  const procRollerL = new THREE.Mesh(procRollerGeo, procRollerMat);
+  procRollerL.position.set(-0.54, -0.98, 0);
+  const procRollerR = new THREE.Mesh(procRollerGeo, procRollerMat);
+  procRollerR.position.set(0.54, -0.98, 0);
+  procGroup.add(procRollerL, procRollerR);
+  const procStand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 1.5, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x26313d, roughness: 0.6, metalness: 0.5 })
+  );
+  procStand.position.set(PIT.standX, 0.75, PIT.standZ);
+  procGroup.add(procStand);
+  const procScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.76, 0.48),
+    new THREE.MeshBasicMaterial({ map: pitDisplayTex })
+  );
+  procScreen.position.set(2.996, 1.284, 1.054);
+  procGroup.add(procScreen);
+  root.add(procGroup);
+
+  return {
+    root,
+    hit,
+    procGroup,
+    heroModel: null,
+    rollerL: procRollerL,
+    rollerR: procRollerR,
+    glowCoreMat: procFloor.material,
+    beaconMats: [],
+    displayMesh: procScreen,
+    glowHalo: null,
+    x: PIT.x,
+    z: PIT.z,
+  };
+})();
+
+loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
+  const obj = gltf.scene;
+  const rollerL = obj.getObjectByName('PitRollerL');
+  const rollerR = obj.getObjectByName('PitRollerR');
+  const glowRingL = obj.getObjectByName('PitGlowRingL');
+  const glowRingR = obj.getObjectByName('PitGlowRingR');
+  const glowCore = obj.getObjectByName('PitGlowCore');
+  const beacons = obj.getObjectByName('PitBeacons');
+  const display = obj.getObjectByName('PitDisplayScreen');
+
+  const dynNodes = [rollerL, rollerR, glowRingL, glowRingR, glowCore, beacons, display];
+  for (const n of dynNodes) {
+    if (!n) continue;
+    n.userData.dynamic = true;
+    n.traverse((ch) => { ch.userData.dynamic = true; });
+  }
+
+  // Cyan-Ringe gegen ACES-Ausbrennen abstimmen
+  if (glowRingL) tuneVacuumRingMaterial(glowRingL);
+  if (glowRingR) tuneVacuumRingMaterial(glowRingR);
+
+  // Live-CanvasTexture auf das Display-Quad legen
+  if (display) {
+    const applyDisplayMat = (mesh) => {
+      if (!mesh || !mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.material = new THREE.MeshBasicMaterial({ map: pitDisplayTex, toneMapped: false });
+    };
+    if (display.isMesh) applyDisplayMat(display);
+    else display.traverse(applyDisplayMat);
+  }
+
+  // Beacon-Materialien für dezentes Blinken sammeln
+  const beaconMats = [];
+  if (beacons) {
+    const seen = new Set();
+    beacons.traverse((ch) => {
+      if (!ch.isMesh || !ch.material) return;
+      const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+      for (const m of mats) {
+        if (!m || seen.has(m)) continue;
+        seen.add(m);
+        if (m.emissive) beaconMats.push({ mat: m, phase: /red/i.test(m.name || '') ? Math.PI : 0 });
+      }
+    });
+  }
+
+  // Glow-Core-Material merken
+  let glowCoreMat = null;
+  if (glowCore) {
+    glowCore.traverse((ch) => {
+      if (ch.isMesh && ch.material && ch.material.emissive) glowCoreMat = ch.material;
+    });
+  }
+
+  // Walzen vor dem statischen Batching kurz lösen, intern zu je 1 Mesh batchen und sauber wieder anhängen
+  const detachedRollers = [];
+  for (const rNode of [rollerL, rollerR]) {
+    if (!rNode) continue;
+    const savedPos = rNode.position.clone();
+    const savedRot = rNode.rotation.clone();
+    const savedScale = rNode.scale.clone();
+    if (rNode.parent) rNode.parent.remove(rNode);
+    rNode.traverse((ch) => { ch.userData.dynamic = false; });
+    mergeFlatColorStaticGroup(rNode, { namePrefix: 'mergedPitRoller', castShadow: false, receiveShadow: true });
+    rNode.position.copy(savedPos);
+    rNode.rotation.copy(savedRot);
+    rNode.scale.copy(savedScale);
+    rNode.userData.dynamic = true;
+    detachedRollers.push(rNode);
+  }
+
+  // Statische Teile des Schachts per Material + Vertex-Farben zusammenfassen, damit Draw Calls < 150 bleiben
+  mergeStaticGroupByMaterial(obj, { namePrefix: 'mergedPitHero' });
+  mergeFlatColorStaticGroup(obj, { namePrefix: 'mergedPitHeroCol', castShadow: false });
+  for (const rNode of detachedRollers) obj.add(rNode);
+
+  dropoffPit.procGroup.visible = false;
+  dropoffPit.root.add(obj);
+  dropoffPit.heroModel = obj;
+  if (rollerL) dropoffPit.rollerL = rollerL;
+  if (rollerR) dropoffPit.rollerR = rollerR;
+  if (glowCoreMat) dropoffPit.glowCoreMat = glowCoreMat;
+  dropoffPit.beaconMats = beaconMats;
+  if (display) dropoffPit.displayMesh = display;
+  const initPitCount = (typeof state !== 'undefined' && state.pitCount) || 0;
+  const initPitEarned = (typeof state !== 'undefined' && state.pitEarned) || 0;
+  updatePitDisplay(initPitCount, initPitEarned, true);
+});
+
 // ---------- Schrott ----------
 const scrapTypes = Object.keys(CONFIG.scrap);
 function pickScrapType() {
@@ -1881,6 +2122,7 @@ const state = {
   queue2: [], current2: null, busy2: 0,
   belt2: [],                        // Teile auf Ausgabe-Förderband 2
   pressQueue: [], pressCurrent: null, pressPhase: 0, pressImpacted: false,
+  pitCount: 0, pitEarned: 0, pitSpinBoost: 0,
   combo: 0, comboTimer: 0,
   shake: 0,
   recoil: 0,
@@ -2412,6 +2654,16 @@ addEventListener('keydown', (e) => {
     setAudioMuted(!audioPrefs.muted);
     return;
   }
+  if (e.code === 'KeyE' && !e.repeat && (state.phase === 'day' || state.phase === 'evening')) {
+    const pitDist = Math.hypot(player.x - PIT.x, player.z - PIT.z);
+    const tgE = lookTarget(stat('vacuumPower') > 0 ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
+    if (state.bucket.length > 0 && (pitDist < 4.5 || tgE?.kind === 'pit')) {
+      dropBucketIntoPit();
+      return;
+    }
+    if (tgE) useBucket();
+    return;
+  }
   keys[e.code] = true;
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
@@ -2465,19 +2717,21 @@ function lookTarget(maxReach = stat('reach')) {
     : [...floorScrap, shredders[0].hopperHit, shredders[0].machineBody];
   if (shredders[1].root.visible) targets.push(shredders[1].hopperHit, shredders[1].machineBody);
   if (press.root.visible) targets.push(press.hit);
+  targets.push(dropoffPit.hit);
   const hits = ray.intersectObjects(targets, !scrapInstancing.ready);
   for (const h of hits) {
     if (h.object === shredders[0].machineBody || h.object === shredders[1].machineBody) return null;
     if (h.object.userData.hopper) return { kind: 'hopper', shredderIndex: h.object.userData.shredderIndex || 0, point: h.point };
     if (h.object.userData.press) return { kind: 'press', point: h.point };
+    if (h.object.userData.pit) return { kind: 'pit', point: h.point };
     if (h.object.isInstancedMesh && h.object.userData.scrapKind && h.instanceId !== undefined) {
       const o = scrapInstancing.owners[h.object.userData.scrapKind]?.[h.instanceId];
-      if (o && !o.userData.falling && !o.userData.carriedByBot) return { kind: 'scrap', obj: o };
+      if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
       continue;
     }
     let o = h.object;
     while (o && !o.userData.scrap) o = o.parent;
-    if (o && !o.userData.falling && !o.userData.carriedByBot) return { kind: 'scrap', obj: o };
+    if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
   }
   return null;
 }
@@ -2512,7 +2766,7 @@ const projMats = {
   elektronik: new THREE.MeshStandardMaterial({ color: 0x2fa8d8, roughness: 0.35, metalness: 0.4 }),
   gold: new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.8 }),
 };
-function spawnShotProjectile(item, fromPos, toPos) {
+function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   const key = (item && (item.bitcoin || item.shiny)) ? 'gold' : itemType(item);
   const mesh = new THREE.Mesh(projGeo, projMats[key] || projMats.blech);
   mesh.position.copy(fromPos);
@@ -2524,7 +2778,81 @@ function spawnShotProjectile(item, fromPos, toPos) {
     end: toPos.clone(),
     t: 0,
     dur: 0.18,
+    onArrive,
   });
+}
+
+function awardPitScrap(item, originPos = null) {
+  if (!item) return;
+  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1));
+  let isCrit = false;
+  if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
+    payout *= 2;
+    isCrit = true;
+  }
+  registerCombo(true);
+  const comboBonus = stat('comboBonus') || 0;
+  if (comboBonus > 0 && state.combo > 0 && state.comboTimer > 0) {
+    payout = Math.round(payout * (1 + state.combo * comboBonus));
+    state.comboTimer = 5.0;
+  }
+  const evId = state.event?.id;
+  const evBoost = Math.max(1, stat('eventBoost') || 1);
+  let hasEventBonus = false;
+  if (evId === 'fieber') {
+    payout = Math.round(payout * (1 + 0.15 * evBoost));
+    hasEventBonus = true;
+  } else if ((evId === 'gold' && item.shiny) || (evId === 'krypto' && item.bitcoin)) {
+    hasEventBonus = true;
+  }
+  state.money += payout;
+  addEarned(payout);
+  recordScrap(item);
+  state.pitCount = (state.pitCount || 0) + 1;
+  state.pitEarned = (state.pitEarned || 0) + payout;
+  state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
+  updatePitDisplay(state.pitCount, state.pitEarned);
+
+  const bx = originPos ? originPos.x : PIT.x;
+  const by = originPos ? Math.max(-0.4, originPos.y) : -0.3;
+  const bz = originPos ? originPos.z : PIT.z;
+  sparks.burst(bx, by, bz, isCrit ? 14 : 9, 2.8, 0.55, item.bitcoin ? 0xffd24a : 0x28d7ff);
+  const popPos = new THREE.Vector3(PIT.x + rand(-0.6, 0.6), 0.75, PIT.z + rand(-0.6, 0.6));
+  const isBtc = !!(item && item.bitcoin);
+  popup(popPos, (isBtc ? '₿ ' : '') + '+$' + payout + (isCrit ? ' CRIT!' : ''), { color: isBtc || isCrit ? '#ffd24a' : '#7dff9a' });
+  if (isBtc) {
+    pushMoneyFeed(`+$${payout}`, 'normal');
+    pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
+    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+    playPayoutSound('bitcoin');
+    addShake(0.11);
+  } else if (isCrit) {
+    pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
+    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+    playPayoutSound('crit');
+    addShake(0.055);
+  } else {
+    pushMoneyFeed(`+$${payout}`, 'normal');
+    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
+    playPayoutSound('normal');
+    addShake(0.022);
+  }
+  playShredSound();
+}
+
+function dropBucketIntoPit() {
+  if (!state.bucket.length) return false;
+  const items = state.bucket.splice(0, state.bucket.length);
+  const fromPos = new THREE.Vector3(player.x, 1.15, player.z);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const target = new THREE.Vector3(PIT.x + rand(-0.65, 0.65), -0.85, PIT.z + rand(-0.55, 0.55));
+    spawnShotProjectile(it, fromPos, target, () => awardPitScrap(it, target));
+  }
+  addShake(0.028);
+  addRecoil(0.012);
+  updateBucketModel();
+  return true;
 }
 
 function collectScrapObj(obj) {
@@ -2545,6 +2873,8 @@ function useBucket() {
   if (tg.kind === 'scrap') {
     if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
     blip(520);
+  } else if (tg.kind === 'pit' && state.bucket.length) {
+    dropBucketIntoPit();
   } else if (tg.kind === 'hopper' && state.bucket.length) {
     const idx = tg.shredderIndex || 0;
     for (const item of state.bucket) enqueueScrap(item, idx);
@@ -2577,6 +2907,7 @@ function blocked(x, z) {
   const cab = state.elevOpen && Math.abs(z) < EL.w / 2 - 0.4 && x < -ROOM.x + 0.5 && x > -ROOM.x - 2.8;
   if (cab) return false;
   if (x < -ROOM.x + 0.5 || x > ROOM.x - 0.5 || z < -ROOM.z + 0.5 || z > ROOM.z - 0.5) return true;
+  if (Math.hypot(x - PIT.x, z - PIT.z) < PIT.playerColRadius) return true;
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
   if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
@@ -2670,6 +3001,7 @@ function tick(dt) {
     scrapInstancing.bitcoinMat.emissiveIntensity = 0.85 + Math.sin(nowSec * 5) * 0.25;
   }
   for (const g of floorScrap) {
+    if (g.userData.inPit) continue;
     if (g.userData.falling) {
       g.userData.vy -= CONFIG.delivery.gravity * dt;
       g.position.y += g.userData.vy * dt;
@@ -2748,12 +3080,17 @@ function tick(dt) {
     nozzleTip.getWorldPosition(tmpNozzle);
     camera.getWorldDirection(tmpCamDir);
     const tgVac = lookTarget(vacRange);
-    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press') && state.bucket.length > 0) {
+    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press' || tgVac.kind === 'pit') && state.bucket.length > 0) {
       vacFireTimer -= dt;
       if (vacFireTimer <= 0) {
         vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
         const item = state.bucket.pop();
-        if (tgVac.kind === 'press') {
+        let onArrive = null;
+        if (tgVac.kind === 'pit') {
+          tmpTargetPos.set(PIT.x + rand(-0.6, 0.6), -0.85, PIT.z + rand(-0.5, 0.5));
+          const arrivePos = tmpTargetPos.clone();
+          onArrive = () => awardPitScrap(item, arrivePos);
+        } else if (tgVac.kind === 'press') {
           enqueuePress(item);
           tmpTargetPos.set(press.x, 1.0, press.z);
         } else {
@@ -2766,7 +3103,7 @@ function tick(dt) {
         addShake(0.022);
         addRecoil(0.012);
         playShredSound();
-        spawnShotProjectile(item, tmpNozzle, tmpTargetPos);
+        spawnShotProjectile(item, tmpNozzle, tmpTargetPos, onArrive);
         const vx = (tmpTargetPos.x - tmpNozzle.x) * 3.5;
         const vy = (tmpTargetPos.y - tmpNozzle.y) * 3.5;
         const vz = (tmpTargetPos.z - tmpNozzle.z) * 3.5;
@@ -2873,9 +3210,58 @@ function tick(dt) {
       vacParticles.emit(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.4, 0.4), 0.16, 0x28d7ff);
     }
     if (f >= 1) {
-      sparks.burst(p.end.x, p.end.y, p.end.z, 5, 2.0, 0.38, 0xf5c518);
+      if (typeof p.onArrive === 'function') p.onArrive();
+      else sparks.burst(p.end.x, p.end.y, p.end.z, 5, 2.0, 0.38, 0xf5c518);
       scene.remove(p.mesh);
       flyingProjectiles.splice(i, 1);
+    }
+  }
+
+  // 4b. Abgabe-Schacht: Walzen drehen, Glühen/Beacons pulsieren & Schrott automatisch einsaugen
+  {
+    state.pitSpinBoost = Math.max(0, (state.pitSpinBoost || 0) - dt * 1.4);
+    const rollerSpeed = 1.65 + (state.pitSpinBoost || 0) * 4.2;
+    if (dropoffPit.rollerL) dropoffPit.rollerL.rotation.z += dt * rollerSpeed;
+    if (dropoffPit.rollerR) dropoffPit.rollerR.rotation.z -= dt * rollerSpeed;
+    if (dropoffPit.glowCoreMat && dropoffPit.glowCoreMat.emissive) {
+      dropoffPit.glowCoreMat.emissiveIntensity = 1.45 + Math.sin(nowSec * 3.8) * 0.42 + (state.pitSpinBoost || 0) * 0.35;
+    }
+    for (let bi = 0; bi < dropoffPit.beaconMats.length; bi++) {
+      const bm = dropoffPit.beaconMats[bi];
+      const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4.6 + bm.phase);
+      bm.mat.emissiveIntensity = 0.55 + pulse * 1.35;
+    }
+    // Automatisch jedes Schrottteil in r < PIT.suckRadius (oder bereits im Schacht) einziehen und schreddern
+    for (const g of [...floorScrap]) {
+      if (g.userData.carriedByBot) continue;
+      const dx = g.position.x - PIT.x;
+      const dz = g.position.z - PIT.z;
+      const dist = Math.hypot(dx, dz);
+      if (g.userData.inPit || dist < PIT.suckRadius) {
+        if (!g.userData.inPit) {
+          g.userData.inPit = true;
+          g.userData.falling = true;
+          g.userData.pitT = 0;
+        }
+        g.userData.pitT += dt;
+        const pull = Math.min(1, dt * 8.5);
+        // Zu den beiden Walzen bei (PIT.x, -0.98, PIT.z) ziehen
+        g.position.x += (PIT.x - g.position.x) * pull;
+        g.position.z += (PIT.z - g.position.z) * pull;
+        g.position.y -= (2.8 + g.userData.pitT * 5.2) * dt;
+        g.rotation.x += dt * 9;
+        g.rotation.z += dt * 7;
+        const shrink = Math.max(0.18, 1 - Math.max(0, -g.position.y) * 0.85);
+        g.scale.setScalar(shrink);
+        if (g.position.y <= -0.82 || g.userData.pitT > 0.55) {
+          const item = makeBucketItem(g);
+          const pos = g.position.clone();
+          scene.remove(g);
+          const idx = floorScrap.indexOf(g);
+          if (idx !== -1) floorScrap.splice(idx, 1);
+          awardPitScrap(item, pos);
+        }
+      }
     }
   }
 
@@ -3428,18 +3814,25 @@ function tick(dt) {
   $('barfill').style.width = (slots / Math.max(1, stat('slots'))) * 100 + '%';
   const hasVac = stat('vacuumPower') > 0;
   const pressPct = Math.round((0.25 + Math.max(0, stat('pressBonus') || 0)) * 100);
+  const nearPit = Math.hypot(player.x - PIT.x, player.z - PIT.z) < 3.6;
   const tg = lookTarget(hasVac ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
   $('hint').textContent = !tg
-    ? (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : '')
+    ? (nearPit && state.bucket.length
+      ? '[E / LMB] In Schacht werfen'
+      : (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
     : tg.kind === 'scrap'
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
-      : tg.kind === 'press'
+      : tg.kind === 'pit'
         ? (state.bucket.length
-          ? (hasVac ? `Linksklick halten: in Presse schießen (+${pressPct}%)` : 'Klick: Eimer in Hydraulik-Presse kippen')
-          : 'Hydraulik-Presse – erst Schrott sammeln')
-        : state.bucket.length
-          ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
-          : 'Schredder – erst Schrott sammeln';
+          ? '[E / LMB] In Schacht werfen'
+          : 'Abgabe-Schacht – erst Schrott sammeln')
+        : tg.kind === 'press'
+          ? (state.bucket.length
+            ? (hasVac ? `Linksklick halten: in Presse schießen (+${pressPct}%)` : 'Klick: Eimer in Hydraulik-Presse kippen')
+            : 'Hydraulik-Presse – erst Schrott sammeln')
+          : state.bucket.length
+            ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
+            : 'Schredder – erst Schrott sammeln';
 }
 
 // ---------- Skilltree und nächster Tag ----------
@@ -3504,6 +3897,10 @@ function openTree() {
       state.bucket.length = 0;
       state.pressQueue.length = 0;
       state.pressCurrent = null;
+      state.pitCount = 0;
+      state.pitEarned = 0;
+      state.pitSpinBoost = 0;
+      updatePitDisplay(0, 0, true);
       resetCrane();
       syncFactoryUpgrades();
       syncTierTheme();
@@ -3523,6 +3920,8 @@ function nextDay() {
   state.belt.length = 0; state.queue.length = 0; state.current = null; state.busy = 0;
   state.belt2.length = 0; state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
   state.pressQueue.length = 0; state.pressCurrent = null; state.pressPhase = 0; state.pressImpacted = false;
+  state.pitCount = 0; state.pitEarned = 0; state.pitSpinBoost = 0;
+  updatePitDisplay(0, 0, true);
   state.bucket.length = 0;
   state.combo = 0; state.comboTimer = 0;
   for (const bot of bots) {
@@ -3571,6 +3970,7 @@ requestAnimationFrame(frame);
 window.__game = {
   state, player, keys, floorScrap, CONFIG, progress, stat, nextDay, spawnDelivery, syncFactoryUpgrades,
   shredders, furnace, press, bots, craneRails, crane, upperWallMats, lowerWallMats,
+  PIT, dropoffPit, dropBucketIntoPit, updatePitDisplay,
   syncTierTheme, activeTier, renderer, composer, bloomPass, addShake, addRecoil, heroTemplates, vacuumModel, cc0Props, cc0Colliders,
   scrapInstancing, syncScrapInstances, updateMilestoneHud, openSaveModal, closeSaveModal, openStatsModal, closeStatsModal,
   get audioPrefs() { return audioPrefs; },
@@ -3594,6 +3994,10 @@ if (params.get('tree') === '1') {
       state.money = 0;
       state.day = progress.day;
       state.dayStartMoney = 0;
+      state.pitCount = 0;
+      state.pitEarned = 0;
+      state.pitSpinBoost = 0;
+      updatePitDisplay(0, 0, true);
       resetCrane();
       syncFactoryUpgrades();
       syncTierTheme();
@@ -3609,6 +4013,8 @@ if (params.get('tree') === '1') {
   startDay('krypto');
   state.gateTimer = CONFIG.day.gateOpenSec;
   spawnDelivery();
+  // Demo: leichter Blick nach unten vom Start, damit der Abgabe-Schacht eindrucksvoll im Bild steht
+  player.pitch = -0.14;
   // Zusätzlicher satter Schrott-Haufen direkt in der Lieferzone
   const demoTypes = ['blech', 'motor', 'elektronik'];
   for (let i = 0; i < 24; i++) {

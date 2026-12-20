@@ -954,7 +954,7 @@ export function conveyorBeltTexture() {
 
 // ---------- Deko ----------
 // Liefert Kollisionsrechtecke der Deko zurück.
-export function buildProps(scene, { ROOM, GATE, EL }) {
+export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
   const colliders = [];
   const add = (m, shadow = true) => { m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
   const staticArchGroup = new THREE.Group();
@@ -1299,15 +1299,41 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
   const floorDummy = new THREE.Object3D();
   floorDummy.rotation.order = 'YXZ';
 
+  const isOverPit = (px, pz, pad = 2.95) => {
+    if (!PIT) return false;
+    if (Math.hypot(px - PIT.x, pz - PIT.z) < pad) return true;
+    // Zähl-Säule neben dem Schacht (+3.10, +0.82)
+    if (Math.hypot(px - (PIT.x + 3.10), pz - (PIT.z + 0.82)) < 1.15) return true;
+    return false;
+  };
+
   // Instanzierte Boden-Chevron-Pfeile (1 Draw-Call für alle Richtungs-Pfeile)
   const chevronSpecs = [
     { x: 1.5,  z: -8.6, yaw: routeYaw, s: 1.05 },
     { x: 4.8,  z: -5.3, yaw: routeYaw, s: 1.05 },
     { x: 6.1,  z: -3.6, yaw: Math.atan2(-1.6, 2.4), s: 1.05 },
     { x: -7.8, z: -0.2, yaw: 0.08, s: 0.95 }, // Vom Aufzug Richtung Hallenmitte / Schredder
-    { x: -3.2, z: -0.7, yaw: 0.10, s: 0.95 },
+    { x: -3.6, z: -0.7, yaw: 0.10, s: 0.95 },
     { x: 1.6,  z: -1.3, yaw: 0.08, s: 0.95 },
-  ];
+  ].filter((c) => !isOverPit(c.x, c.z, 3.0));
+  if (PIT) {
+    // 4 dezente gelbe Pfeile rund um den Abgabe-Schacht, die nach innen zeigen
+    const pitArrowAngles = [
+      Math.PI * 0.5,   // von Süden (Spieler-Start) nach Norden (-Z)
+      -Math.PI * 0.5,  // von Norden (Liefertor) nach Süden (+Z)
+      Math.PI,         // von Westen (Aufzug/Presse) nach Osten (+X)
+      Math.PI * 0.78,  // von Süd-Westen Richtung Mitte
+    ];
+    const arrowR = 3.22;
+    for (const a of pitArrowAngles) {
+      const ax = PIT.x + Math.cos(a) * arrowR;
+      const az = PIT.z + Math.sin(a) * arrowR;
+      if (Math.hypot(ax - (PIT.x + 3.10), az - (PIT.z + 0.82)) < 1.25) continue;
+      const dirX = PIT.x - ax;
+      const dirZ = PIT.z - az;
+      chevronSpecs.push({ x: ax, z: az, yaw: Math.atan2(-dirZ, dirX), s: 0.92 });
+    }
+  }
   const chevronMat = new THREE.MeshBasicMaterial({
     map: floorChevronTexture(),
     transparent: true,
@@ -1336,7 +1362,10 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     const yaw = Math.atan2(-dz, dx);
     for (let i = 0; i < count; i++) {
       const t = (i + 0.5) / count;
-      dashTransforms.push({ x: x0 + dx * t, z: z0 + dz * t, yaw });
+      const px = x0 + dx * t;
+      const pz = z0 + dz * t;
+      if (isOverPit(px, pz, 2.95)) continue;
+      dashTransforms.push({ x: px, z: pz, yaw });
     }
   };
   // Zwei parallele Leitlinien von der Lieferzone zum Schredder + Leitlinie vom Aufzug
