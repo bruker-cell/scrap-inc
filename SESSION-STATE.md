@@ -17,7 +17,7 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=16`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=17`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -27,7 +27,12 @@
   - Auffällig, nicht geändert: Schredder-Tempo-Skills bringen kaum Geld, weil `settlePending` die Warteschlange am Tagesende sofort auszahlt.
 
 - **Kein Tages-Timer mehr (2026-12-20, Pauls Spieltest):** Lieferungen kommen ab `day.firstDeliverySec` (6 s) im Abstand `day.deliveryGapSec` (25 s, Stat `deliveryGap`). Sobald die letzte Lieferung gelandet ist, endet der Tag und der Aufzug öffnet. Liegengebliebener Schrott verfällt wie vorher. HUD zeigt statt Uhr `📦 x/y`, danach `🛗 AUFZUG`. Umgebaut (IDs gleich): `g3` „Längerer Tag“ → „Express-Lieferung“ (−15 % Abstand pro Stufe), `x4` „Reststrom-Akku“ → Schredder 10 % schneller. „Schnellster Tag“ (`clearSec`) unverändert.
-- **Offen (Pauls Feedback):** Geld hat keinen Nutzen (nur Zinsen/Werk-Stufe), und man kann den ganzen Baum ohne Prestige kaufen. Konzepte liegen Paul zur Wahl vor.
+- **Geld hat einen Zweck + Prestige-Sperre (2026-12-21, Pauls Wahl „Maschinen-Shop + Verschleiß“):**
+  - Maschinen-Knoten kosten Geld statt Punkte (`price`/`priceStep` in `config.js`): `b7` $1.000, `g5` $2.000, `g8` $3.500, `r7` $5.000, `g11` $12.000, `g9` $10.000 (+$8.000), `g17` $40.000. Kauf im Skilltree, `progress.money` wird bezahlt, `main.js` übernimmt per `onBought` in `state.money`.
+  - Verschleiß (`CONFIG.wear`, `progress.blade` 0–1, optionales Save-Feld `blade`): jedes Teil in Schredder oder Schacht kostet 0,5 % Schärfe. Stumpf = bis −50 % Geld pro Teil und halbes Schredder-Tempo. Ab 35 % Warnung. Nachschleifen im Skilltree (Knopf „🔧 MESSER SCHLEIFEN“), Preis = Stumpfheit × $400 × Verkaufswert-Multiplikator. Prestige macht die Messer wieder scharf.
+  - Prestige-Sperre (`tier` am Knoten): Knoten mit Punkte-Kosten 5–6 erst ab Werk-Stufe 2, ab 7 erst ab Werk-Stufe 3 (17 von 76 Knoten, Schloss-Badge `🔒2`/`🔒3`). Hinweis: Prestige setzt Geld, Skills und Maschinen zurück (`doPrestige`).
+  - Nächster Tag startet nur noch automatisch, wenn nichts mehr kaufbar ist und die Messer scharf sind.
+  - Nicht per Spieltest geprüft: Preise und Verschleißrate. Zum Tunen nur `config.js` ändern.
 
 ---
 

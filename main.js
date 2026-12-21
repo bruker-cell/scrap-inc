@@ -10,7 +10,7 @@ import { CONFIG, ACHIEVEMENTS } from './config.js';
 import {
   progress, load, save, stat, levelOf,
   exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
-  recordScrap, recordDay, checkAchievements, achievementState,
+  recordScrap, recordDay, checkAchievements, achievementState, anyBuyable, sharpenCost,
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
@@ -2138,8 +2138,24 @@ const shredderSlots = [
 function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(item), 0); }
 function addShake(amount) { state.shake = Math.min(0.18, (state.shake || 0) + amount); }
 function addRecoil(amount) { state.recoil = Math.min(0.028, (state.recoil || 0) + amount); }
+// Verschleiß: stumpfe Messer/Walzen schneiden langsamer und bringen weniger Geld
+function bladeLevel() { return Math.max(0, Math.min(1, progress.blade ?? 1)); }
+function bladeValueMult() {
+  const minV = CONFIG.wear?.minValue ?? 0.5;
+  return minV + (1 - minV) * bladeLevel();
+}
+function wearBlade() {
+  const before = bladeLevel();
+  progress.blade = Math.max(0, before - (CONFIG.wear?.perPiece ?? 0.005));
+  const warnAt = CONFIG.wear?.warnAt ?? 0.35;
+  if (before >= warnAt && progress.blade < warnAt) {
+    pushMoneyFeed('🔧 MESSER STUMPF: im Skilltree nachschleifen', 'event');
+    banner('Messer werden stumpf! Weniger Geld pro Teil. Im Skilltree nachschleifen.', 4);
+  }
+}
 function effectiveSecondsPerPiece() {
-  const baseSec = stat('secondsPerPiece') || CONFIG.machine.secondsPerPiece;
+  const minS = CONFIG.wear?.minSpeed ?? 0.5;
+  const baseSec = (stat('secondsPerPiece') || CONFIG.machine.secondsPerPiece) / (minS + (1 - minS) * bladeLevel());
   const evBoost = Math.max(1, stat('eventBoost') || 1);
   const fieberMult = 1 / (1 + (3 / 7) * evBoost); // bei evBoost=1 -> 0.70 wie bisher
   return baseSec * (state.event?.id === 'fieber' ? fieberMult : 1);
@@ -2149,6 +2165,7 @@ let lastMilestoneKey = '';
 function updateMilestoneHud(force = false) {
   const wrap = $('milestone');
   if (!wrap) return;
+  if (state.phase !== 'tree') progress.money = state.money; // Maschinen kosten Geld: Ziel-Karte braucht den aktuellen Stand
   const ms = getNextMilestone(progress);
   if (!ms) {
     if (!wrap.hidden) wrap.hidden = true;
@@ -2784,7 +2801,8 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
 
 function awardPitScrap(item, originPos = null) {
   if (!item) return;
-  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1));
+  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult());
+  wearBlade();
   let isCrit = false;
   if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
     payout *= 2;
@@ -3685,7 +3703,8 @@ function tick(dt) {
       sh.rollers[0].rotation.x += dt * 6; sh.rollers[1].rotation.x -= dt * 6;
       if (state[slot.bKey] <= 0) {
         const item = state[slot.cKey];
-        let val = Math.round(itemBaseValue(item) * stat('valueMult'));
+        let val = Math.round(itemBaseValue(item) * stat('valueMult') * bladeValueMult());
+        wearBlade();
         let isCrit = false;
         if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
           val *= 2;
@@ -3833,6 +3852,9 @@ function tick(dt) {
           : state.bucket.length
             ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
             : 'Schredder – erst Schrott sammeln';
+  if (tg && tg.kind !== 'scrap' && tg.kind !== 'press') {
+    $('hint').textContent += ` · Messer ${Math.round(bladeLevel() * 100)} %`;
+  }
 }
 
 // ---------- Skilltree und nächster Tag ----------
@@ -3842,14 +3864,15 @@ function settlePending() {
   const valMult = stat('valueMult') || 1;
   const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
   const v = (item) => Math.round(itemBaseValue(item) * valMult);
+  const vb = (item) => Math.round(v(item) * bladeValueMult()); // Schredder-Teile: Messer-Zustand zählt
   let sum = 0;
   for (const item of [...state.queue, ...state.queue2, state.current, state.current2, ...state.pressQueue, state.pressCurrent, ...crane.carrying]) {
     if (item) recordScrap(item);
   }
-  for (const item of state.queue) sum += v(item);
-  for (const item of state.queue2) sum += v(item);
-  if (state.current) sum += v(state.current);
-  if (state.current2) sum += v(state.current2);
+  for (const item of state.queue) sum += vb(item);
+  for (const item of state.queue2) sum += vb(item);
+  if (state.current) sum += vb(state.current);
+  if (state.current2) sum += vb(state.current2);
   for (const item of state.pressQueue) sum += Math.round(v(item) * pressMult);
   if (state.pressCurrent) sum += Math.round(v(state.pressCurrent) * pressMult);
   for (const item of crane.carrying) sum += v(item);
@@ -3884,10 +3907,16 @@ function openTree() {
   $('fade').style.opacity = 0;
   showTree({ earned, gained, dayDone }, {
     onNext: nextDay,
-    onBought() {          // Alle Punkte ausgegeben = fertig gelevelt: nächster Tag startet von selbst
+    onBought() {          // Nichts mehr kaufbar = fertig gelevelt: nächster Tag startet von selbst
+      state.money = progress.money; // Maschinen kosten Geld
       updateMilestoneHud(true);
       clearTimeout(autoNext);
-      if (progress.points === 0) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
+      if (!anyBuyable() && !sharpenCost()) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
+    },
+    onSharpen() {
+      state.money = progress.money;
+      clearTimeout(autoNext);
+      updateMilestoneHud(true);
     },
     onPrestige() {
       clearTimeout(autoNext);

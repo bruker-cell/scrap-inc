@@ -1,6 +1,6 @@
 // Skilltree-Oberfläche (HTML) im Blueprint-Stil mit Pan, Zoom, Stufen-Knoten und Meilenstein-Rauten.
 import { SKILLS, BRANCHES, TREE_SIZE } from './config.js';
-import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige, minSkillsForPrestige } from './progress.js';
+import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, isMoneyNode, priceOf, tierLocked, sharpenCost, sharpen, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige, minSkillsForPrestige } from './progress.js';
 
 const css = `
 #tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff;user-select:none}
@@ -23,6 +23,11 @@ const css = `
 #tree .node.owned{opacity:1;background:color-mix(in srgb,var(--c) 35%,#10281c)}
 #tree .node.maxed{opacity:1;background:var(--c);box-shadow:0 0 22px var(--c),0 4px 0 rgba(0,0,0,.6)}
 #tree .node.maxed .lvl{background:#ffd24a;color:#1b1b1b;border-color:#1b1b1b}
+#tree .node.tierlock{opacity:.22;filter:grayscale(.85)}
+#tree .node.tierlock .lvl{display:block!important;background:#2a2a2a;border-color:#888}
+#tree .sharpbtn{background:#1a221d;color:#fff;border:2px solid #f08a24;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #10141a}
+#tree .sharpbtn.poor{opacity:.5;cursor:default}
+#tree .sharpbtn[hidden]{display:none}
 #tree .node.selected{outline:3px solid #fff;outline-offset:4px;z-index:5}
 #tree .node:hover{transform:scale(1.12);z-index:6}
 #tree .node.diamond:hover{transform:rotate(45deg) scale(1.12)}
@@ -55,7 +60,7 @@ const css = `
   #tree .bottombar{flex-direction:column;align-items:stretch;gap:8px}
   #tree .info{font-size:13px;padding:8px 10px;max-width:none}
   #tree .actions{justify-content:flex-end}
-  #tree .buybtn,#tree .nextbtn,#tree .prestigebtn{padding:9px 11px;font-size:13px}
+  #tree .buybtn,#tree .nextbtn,#tree .prestigebtn,#tree .sharpbtn{padding:9px 11px;font-size:13px}
 }
 `;
 
@@ -86,6 +91,7 @@ root.innerHTML = `
       <div class="info"></div>
       <div class="actions">
         <button class="buybtn">KAUFEN</button>
+        <button class="sharpbtn" hidden></button>
         <button class="prestigebtn">WERK AUSBAUEN (PRESTIGE)</button>
         <button class="nextbtn">NÄCHSTER TAG (Leertaste)</button>
       </div>
@@ -105,10 +111,25 @@ const info = root.querySelector('.info');
 const buybtn = root.querySelector('.buybtn');
 const prestigebtn = root.querySelector('.prestigebtn');
 const nextbtn = root.querySelector('.nextbtn');
+const sharpbtn = root.querySelector('.sharpbtn');
+const money = (n) => '$' + Math.round(n).toLocaleString('de-DE');
+function updateSharpButton() {
+  const cost = sharpenCost();
+  sharpbtn.hidden = !cost;
+  if (!cost) return;
+  sharpbtn.textContent = `🔧 MESSER SCHLEIFEN ${Math.round((progress.blade ?? 1) * 100)} % (${money(cost)})`;
+  sharpbtn.classList.toggle('poor', progress.money < cost);
+}
+sharpbtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (sharpen()) { refresh(); onSharpen(); }
+  else info.innerHTML = `<b>🔧 Messer schleifen</b><br>Stumpfe Messer und Walzen bringen weniger Geld pro Teil und schreddern langsamer.<br><span style="color:#ffd24a">Noch ${money(sharpenCost() - progress.money)} nötig</span>`;
+});
 
 let onNext = () => {};
 let onBought = () => {};
 let onPrestige = () => {};
+let onSharpen = () => {};
 let extra = {};
 let selectedId = 'k0';
 let prestigeConfirm = false;
@@ -287,7 +308,7 @@ function updateSelection() {
   const sel = SKILLS.find((s) => s.id === selectedId);
   if (sel && canBuy(sel.id)) {
     buybtn.style.display = 'inline-block';
-    buybtn.textContent = `KAUFEN (${costOf(sel)} Pkt)`;
+    buybtn.textContent = isMoneyNode(sel) ? `KAUFEN (${money(priceOf(sel))})` : `KAUFEN (${costOf(sel)} Pkt)`;
   } else {
     buybtn.style.display = 'none';
   }
@@ -296,15 +317,18 @@ function updateSelection() {
 function describe(s) {
   const lvl = levelOf(s.id);
   const max = maxLevelOf(s);
-  const cost = costOf(s);
+  const isMoney = isMoneyNode(s);
+  const cost = isMoney ? priceOf(s) : costOf(s);
+  const have = isMoney ? progress.money : progress.points;
   let status = '';
   if (lvl >= max) status = 'Maximalstufe erreicht';
+  else if (tierLocked(s)) status = `🔒 Erst ab Werk-Stufe ${s.tier} (Werk ausbauen)`;
   else if (!isUnlocked(s)) status = 'Vorherigen Knoten freischalten';
-  else if (progress.points < cost) status = `Noch ${cost - progress.points} Punkt(e) nötig`;
+  else if (have < cost) status = isMoney ? `Noch ${money(cost - have)} nötig` : `Noch ${cost - have} Punkt(e) nötig`;
   else status = 'Klick zum Kaufen';
 
   const lvlTxt = max > 1 ? ` · Stufe ${lvl}/${max}` : (lvl > 0 ? ' · Aktiv' : '');
-  const costTxt = lvl >= max ? '' : `Kosten: ${cost} Punkt${cost !== 1 ? 'e' : ''} · `;
+  const costTxt = lvl >= max ? '' : isMoney ? `Maschine · Preis: ${money(cost)} · ` : `Kosten: ${cost} Punkt${cost !== 1 ? 'e' : ''} · `;
   info.innerHTML = `<b>${s.icon} ${s.name}${lvlTxt}</b><br>${s.desc}<br><span style="color:#ffd24a">${costTxt}${status}</span>`;
 }
 
@@ -314,10 +338,13 @@ export function refresh() {
     const max = maxLevelOf(s);
     const el = nodes[s.id];
     el.className = 'node' + (s.shape === 'diamond' ? ' diamond' : '')
-      + (lvl >= max ? ' maxed' : lvl > 0 ? ' owned' : canBuy(s.id) ? ' avail' : '')
+      + (lvl >= max ? ' maxed' : lvl > 0 ? ' owned' : canBuy(s.id) ? ' avail' : tierLocked(s) ? ' tierlock' : '')
       + (s.id === selectedId ? ' selected' : '');
     const badge = el.querySelector('.lvl');
-    if (max > 1) {
+    if (tierLocked(s) && lvl === 0) {
+      badge.style.display = 'block';
+      badge.textContent = `🔒${s.tier}`;
+    } else if (max > 1) {
       badge.style.display = 'block';
       badge.textContent = `${lvl}/${max}`;
     } else {
@@ -332,11 +359,12 @@ export function refresh() {
   }
   const boughtCount = SKILLS.filter((s) => levelOf(s.id) > 0).length;
   const multStr = prestigeMult().toFixed(1).replace('.', ',');
-  statcard.innerHTML = `Werk #${progress.tier || 1} (×${multStr}) · Tag ${extra.dayDone ?? progress.day} · Verdient: <b>$${(extra.earned ?? 0).toLocaleString('de-DE')}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0}) · Skills: <b>${boughtCount}/${SKILLS.length}</b>`;
+  statcard.innerHTML = `Werk #${progress.tier || 1} (×${multStr}) · Tag ${extra.dayDone ?? progress.day} · Verdient: <b>$${(extra.earned ?? 0).toLocaleString('de-DE')}</b> · Geld: <b>${money(progress.money)}</b> · Punkte: <b>${progress.points}</b> (+${extra.gained ?? 0}) · Skills: <b>${boughtCount}/${SKILLS.length}</b>`;
   const sel = SKILLS.find((s) => s.id === selectedId);
   if (sel) describe(sel);
   updateSelection();
   updatePrestigeButton();
+  updateSharpButton();
 }
 
 export function showTree(info_, handlers) {
@@ -344,6 +372,7 @@ export function showTree(info_, handlers) {
   onNext = handlers.onNext;
   onBought = handlers.onBought || (() => {});
   onPrestige = handlers.onPrestige || (() => {});
+  onSharpen = handlers.onSharpen || (() => {});
   prestigeConfirm = false;
   root.style.display = 'flex';
   refresh();
@@ -436,7 +465,7 @@ prestigebtn.addEventListener('click', () => {
     updatePrestigeButton();
     const tier = progress.tier || 1;
     const nextMult = (1 + tier * 0.5).toFixed(1).replace('.', ',');
-    info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (alle Tages-Upgrades werden zurückgesetzt)!</span>`;
+    info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (Geld, Maschinen und Skills werden zurückgesetzt, neue Äste werden frei)!</span>`;
     return;
   }
   prestigeConfirm = false;
