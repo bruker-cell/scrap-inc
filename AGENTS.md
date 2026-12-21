@@ -3,9 +3,10 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=17`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=18`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
+- `life.js`: Lebendige Halle (Arbeiter-Roboter, Schrottplatz + Laster + Kräne draußen, Decken-Förderer, Lüfter, Schrottberge, Sonnenstrahlen); `life.update()` pro Frame, `life.payout()` bei Geld, `life.blocks()` für Kollision
 - `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)
 - `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
 - `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
@@ -37,6 +38,9 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
     - `crane_claw.glb`: `CraneTrolley`, `CraneCable`, `CraneClaw`
     - `dropoff_pit.glb`: `PitRollerL`, `PitRollerR`, `PitGlowRingL`, `PitGlowRingR`, `PitGlowCore`, `PitBeacons`, `PitDisplayScreen`
   - **Limits:** je Hero-Modell `<= 6000` Dreiecke (Kanone `<= 4000`), `.glb < 250 KB`, Texturen `<= 512 px`.
+- **Lebendige Halle (`tools/blender/build_life_pack.py`, einzeln baubar mit `-- worker yard hall heap`):**
+  - `worker_bot.glb` (1 Skelett, Aktionen `Idle`, `Walk`, `Wave`, `Cheer`, `Work`), `yard.glb` (`YardStatic`, `YardSky`, `YardCraneJib`, `TruckBody`, `TruckBed`), `hall_dress.glb` (`HallDress`, `HallGlow`, `FanRotor`, `CarrierA`, `CarrierB`), `scrap_heap.glb` (`ScrapHeap`). Namen NICHT umbenennen.
+  - Alle Farben als Vertex-Farben, 1 Draw Call pro Mesh. Kulissen dürfen größer sein als Hero-Modelle (`yard.glb` ca. 1 MB). Fenstermaße `WIN` müssen zu `WINDOWS` in `life.js` passen.
 - **Schrott-Paket (`tools/blender/build_scrap_pack.py`):**
   - Exportiert `assets/models/scrap_pack.glb` (`< 120 KB`) mit exakt **4 einzelnen Root-Meshes** (zentriert auf `(0,0,0)`, Scale `(1,1,1)`, je `<= 450` Tris) für `InstancedMesh`:
     - `ScrapCan`, `ScrapMotor`, `ScrapBoard`, `ScrapBitcoin`
@@ -46,7 +50,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - **Sauberkeit:** Immer `.blend1`-Backups vor dem Commit löschen (`rm -f assets/models/*.blend1`).
 
 ## 4. Performance-, Rendering- & Code-Regeln
-- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **147** inkl. Abgabe-Schacht).
+- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **147** inkl. lebendiger Halle).
   - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
   - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
   - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.
@@ -60,7 +64,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 ## 5. Vibecoding-, Test- & Git-Regeln
 - **Fehlerliste zuerst:** Falls vorhanden, `../obsidian-second-brain/KI-Programmierung Fehlerliste.md` vor jeder Änderung lesen und keinen dort dokumentierten Fehler wiederholen.
 - **Starten und Anschauen:** Eine Syntaxprüfung reicht nicht! Vor jeder Fertigmeldung:
-  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js`
+  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js && node --check life.js`
   2. Lokalen Server starten (`python3 -m http.server`) und im echten Browser (z. B. Playwright Chromium) bei **`1280×720`** und **`390×844`** auf `/`, `/?demo=1`, `/?tree=1`, `/?demo=1&tier=2` testen.
   3. Prüfen: **0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler**, `renderer.info.render.calls < 150`, Screenshots visuell ansehen.
 - **Git-Workflow:** Kurze deutsche Commit-Nachrichten direkt auf `main` pushen (bei HTTP/2-Push-Fehler: `git -c http.version=HTTP/1.1 push origin main`).

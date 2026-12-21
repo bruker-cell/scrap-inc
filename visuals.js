@@ -468,14 +468,14 @@ const CONCRETE_OIL_SPOTS = [
 export function concreteTexture() {
   const [c, g] = canvas(512, 512);
   const r = makeSeededRand(4109);
-  g.fillStyle = '#6d7680'; g.fillRect(0, 0, 512, 512);
+  g.fillStyle = '#7d8088'; g.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 9000; i++) {
     g.fillStyle = `rgba(${r(0, 1) < 0.5 ? '0,0,0' : '255,255,255'},${r(0.02, 0.07)})`;
     g.fillRect(r(0, 512), r(0, 512), r(1, 4), r(1, 4));
   }
   for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) { // Ölflecken
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(20,20,24,0.35)'); gr.addColorStop(1, 'rgba(20,20,24,0)');
+    gr.addColorStop(0, 'rgba(20,20,24,0.07)'); gr.addColorStop(1, 'rgba(20,20,24,0)');
     g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
   g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 4;
@@ -537,8 +537,8 @@ export function concreteRoughnessTexture() {
   // Ölflecken sind deutlich glatter/glänzender (niedrige Roughness)
   for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) {
     const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(64,64,64,0.92)');
-    gr.addColorStop(0.55, 'rgba(92,92,92,0.68)');
+    gr.addColorStop(0, 'rgba(150,150,150,0.5)');
+    gr.addColorStop(0.55, 'rgba(180,180,180,0.35)');
     gr.addColorStop(1, 'rgba(220,220,220,0)');
     g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
@@ -550,6 +550,48 @@ export function concreteRoughnessTexture() {
 
   cachedConcreteRoughness = dataTex(c, true);
   return cachedConcreteRoughness;
+}
+
+/** Bodenbemalung für die ganze Halle: Zonen, Laufweg, Reifenspuren, Flecken (transparent über dem Beton). */
+export function floorPaintTexture(ROOM) {
+  const S = 48;                                   // Pixel pro Meter
+  const [c, g] = canvas(ROOM.x * 2 * S, ROOM.z * 2 * S);
+  const r = makeSeededRand(91);
+  const X = (x) => (x + ROOM.x) * S, Z = (z) => (z + ROOM.z) * S;
+  // Große unregelmäßige Flecken gegen das Kachelmuster
+  for (let i = 0; i < 46; i++) {
+    const x = r(0, c.width), y = r(0, c.height), rad = r(50, 190);
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad), warm = r(0, 1) < 0.5;
+    gr.addColorStop(0, warm ? 'rgba(190,120,60,0.16)' : 'rgba(30,38,58,0.20)'); gr.addColorStop(1, 'rgba(60,50,50,0)');
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  const zone = (x0, z0, x1, z1, col) => {
+    g.fillStyle = col; g.globalAlpha = 0.62; g.fillRect(X(x0), Z(z0), (x1 - x0) * S, (z1 - z0) * S); g.globalAlpha = 1;
+    g.lineWidth = 0.16 * S; g.strokeStyle = '#f4ead2'; g.globalAlpha = 0.8;
+    g.strokeRect(X(x0), Z(z0), (x1 - x0) * S, (z1 - z0) * S); g.globalAlpha = 1;
+  };
+  zone(6.1, -10, 11.9, 10.6, '#1c5f9e');          // Maschinen
+  zone(-11.9, -9.2, -6.4, -4.9, '#1c5f9e');       // Presse
+  zone(-11.9, -1.6, -3.2, 1.6, '#2a8d50');        // Laufweg zum Aufzug
+  zone(-2.4, 6.2, 2.4, 10.8, '#c9661a');          // Startplatz
+  // Gelb-schwarzer Rand um die Lieferzone
+  g.save(); g.lineWidth = 0.3 * S; g.strokeStyle = '#f5b81e'; g.strokeRect(X(-3.9), Z(-14.6), 7.8 * S, 8.0 * S);
+  g.setLineDash([0.45 * S, 0.45 * S]); g.strokeStyle = '#20242c'; g.strokeRect(X(-3.9), Z(-14.6), 7.8 * S, 8.0 * S); g.restore();
+  // Reifenspuren vom Tor
+  g.strokeStyle = 'rgba(24,24,30,0.30)'; g.lineWidth = 0.34 * S; g.setLineDash([7, 5]);
+  for (const [o, e] of [[-1.1, -5], [1.1, -2.8], [-0.4, 5.5], [1.7, 7.5]]) {
+    g.beginPath(); g.moveTo(X(o), Z(-15)); g.bezierCurveTo(X(o), Z(-9), X(e), Z(-9), X(e * 1.1), Z(3)); g.stroke();
+  }
+  g.setLineDash([]);
+  // Abgenutzte Farbe: kleine Kratzer ausradieren
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 1500; i++) {
+    g.fillStyle = `rgba(0,0,0,${r(0.25, 0.8)})`;
+    g.fillRect(r(0, c.width), r(0, c.height), r(1, 7), r(1, 4));
+  }
+  const t = tex(c, false);
+  t.anisotropy = 8;
+  return t;
 }
 
 const PANEL_RIVETS = [[16, 16], [240, 16], [16, 240], [240, 240], [128, 16], [128, 240]];
@@ -664,6 +706,23 @@ export function applyStylizedRim(material, { color = 0xfff2cc, strength = 0.28, 
   return material;
 }
 
+/** Dreht den Farbton pro Instanz (Attribut `aHue`, Radiant). Graue Teile wie Deckel bleiben grau. */
+export function applyInstanceHue(material) {
+  const prev = material.onBeforeCompile.bind(material), prevKey = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aHue;\nvarying float vHue;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHue = aHue;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vHue;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 k = vec3(0.57735); float c = cos(vHue);
+          diffuseColor.rgb = max(vec3(0.0), diffuseColor.rgb * c + cross(k, diffuseColor.rgb) * sin(vHue) + k * dot(k, diffuseColor.rgb) * (1.0 - c)); }`);
+  };
+  material.customProgramCacheKey = () => `${prevKey()}_hue_v1`;
+}
+
 const outlineMatCache = new Map();
 /**
  * Hängt eine dünne `THREE.BackSide`-Kontur an ein (glattes/gebeveltes) Mesh.
@@ -708,6 +767,37 @@ function crateTexture() {
   return tex(c, false);
 }
 
+/** Legt alle Poster und Schilder in eine Textur und ein Mesh (1 Draw Call statt 9). */
+export function batchSigns(scene) {
+  const list = scene.children.filter((o) => o.isMesh && o.material.userData.sign);
+  const [c, g] = canvas(2048, 1024);
+  const pos = [], uv = [], v = new THREE.Vector3();
+  let x = 0, y = 0, row = 0;
+  for (const m of list) {
+    const img = m.material.map.image;
+    const w = Math.min(img.width, 1000), h = Math.round(img.height * w / img.width);
+    if (x + w > 2048) { x = 0; y += row + 4; row = 0; }
+    g.drawImage(img, x, y, w, h);
+    m.updateMatrixWorld();
+    const q = m.geometry;
+    for (const i of q.index.array) {
+      v.fromBufferAttribute(q.attributes.position, i).applyMatrix4(m.matrixWorld);
+      pos.push(v.x, v.y, v.z);
+      uv.push((x + 1 + q.attributes.uv.getX(i) * (w - 2)) / 2048, 1 - (y + 1 + (1 - q.attributes.uv.getY(i)) * (h - 2)) / 1024);
+    }
+    x += w + 4; row = Math.max(row, h);
+    scene.remove(m);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  const t = tex(c, false);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.22 }));
+  mesh.name = 'signAtlas';
+  scene.add(mesh);
+}
+
 function signMaterial(text, w, h, bg = '#1b1b1b', fg = '#ffb02e') {
   const [c, g] = canvas(Math.round(w * 128), Math.round(h * 128));
   g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
@@ -716,7 +806,7 @@ function signMaterial(text, w, h, bg = '#1b1b1b', fg = '#ffb02e') {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, c.width / 2, c.height / 2 + 4);
   const t = tex(c, false);
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 });
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, userData: { sign: true } });
 }
 
 function posterMaterial(drawFn) {
@@ -729,7 +819,7 @@ function posterMaterial(drawFn) {
     g.fillStyle = '#181b20'; g.beginPath(); g.arc(rx, ry, 6, 0, Math.PI * 2); g.fill();
   }
   const t = tex(c, false);
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14 });
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14, userData: { sign: true } });
 }
 
 function drawGear(g, cx, cy, r, teeth, fill, hole) {
@@ -748,14 +838,6 @@ function drawGear(g, cx, cy, r, teeth, fill, hole) {
   g.fillStyle = hole;
   g.beginPath(); g.arc(0, 0, r * 0.38, 0, Math.PI * 2); g.fill();
   g.restore();
-}
-
-function zoneDecal() {
-  const [c, g] = canvas(256, 256);
-  g.clearRect(0, 0, 256, 256);
-  g.strokeStyle = '#f5c518'; g.lineWidth = 14; g.setLineDash([36, 20]);
-  g.strokeRect(10, 10, 236, 236);
-  return tex(c, false);
 }
 
 let cachedFloorRouteTex = null;
@@ -860,7 +942,7 @@ const shadowMatCache = new Map();
 
 /** Platziert einen weichen Kontakt-Schatten knapp über dem Boden (geteilte Textur & Geometrie). */
 export function addContactShadow(scene, x, z, w, d, opacity = 0.38) {
-  const op = Number.isFinite(opacity) ? opacity : 0.38;
+  const op = Math.round((Number.isFinite(opacity) ? opacity : 0.4) * 10) / 10;   // wenige Stufen = wenige Draw Calls
   const key = op.toFixed(2);
   let mat = shadowMatCache.get(key);
   if (!mat) {
@@ -1274,11 +1356,6 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
   sign('AUFZUG', 3, 0.8, -ROOM.x + 0.02, EL.h + 1.4, 0, Math.PI / 2, '#1b1b1b', '#5fd16a');
   sign('SCHROTTWERK', 10, 1.8, 0, 6, ROOM.z - 0.02, Math.PI, '#0f3a22', '#ffb02e');
   sign('SCHREDDER', 3, 0.7, 11.95, 5, -2, -Math.PI / 2, '#1b1b1b', '#3aa0ff');
-  // Markierung der Lieferzone
-  const zone = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), new THREE.MeshBasicMaterial({ map: zoneDecal(), transparent: true, depthWrite: false }));
-  zone.rotation.x = -Math.PI / 2; zone.position.set(0, 0.015, -10.5);
-  scene.add(zone);
-
   // ---------- Boden-Pfeil-Decals & gestrichelte Wege-Markierungen (geteilte Textur/Geometrie) ----------
   const routeYaw = Math.atan2(-5.4, 5.4); // zeigt diagonal von Lieferzone (0,-10.5) Richtung Schredder (8.5,-2)
   const routeLabel = new THREE.Mesh(
@@ -1400,7 +1477,8 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), matRef, entries.length);
     im.castShadow = castShadow;
     im.receiveShadow = true;
-    entries.forEach(({ x, y, z, sx, sy, sz, ry = 0 }, i) => {
+    entries.forEach(({ x, y, z, sx, sy, sz, ry = 0, color }, i) => {
+      if (color !== undefined) im.setColorAt(i, new THREE.Color(color));
       instDummy.position.set(x, y, z);
       instDummy.rotation.set(0, ry, 0);
       instDummy.scale.set(sx, sy, sz);
@@ -1413,23 +1491,8 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     return im;
   };
 
-  const conduitMat = mat(0x282e38, 0.55, 0.55);
-  const powerBoxMat = mat(0x3a424d, 0.48, 0.52);
-  const powerStripeMat = mat(0xf5b818, 0.42, 0.25);
-  const greenLedMat = new THREE.MeshStandardMaterial({
-    color: 0x52ff7f,
-    emissive: 0x22e658,
-    emissiveIntensity: 1.9,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
-  const orangeLedMat = new THREE.MeshStandardMaterial({
-    color: 0xffae3d,
-    emissive: 0xff7b00,
-    emissiveIntensity: 1.9,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  const powerMat = mat(0xffffff, 0.5, 0.45);
+  const ledMat = new THREE.MeshBasicMaterial();
 
   // 6 Wand-Stromkästen an freien Stellen unterhalb der Trennleiste (y = 1.55)
   const powerBoxes = [
@@ -1502,24 +1565,33 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     });
   }
 
-  buildInstancedBoxes(conduitMat, conduits, false);
-  buildInstancedBoxes(powerBoxMat, boxBodies, true);
-  buildInstancedBoxes(powerStripeMat, boxStripes, false);
-  buildInstancedBoxes(greenLedMat, greenLeds, false);
-  buildInstancedBoxes(orangeLedMat, orangeLeds, false);
+  const tint = (list, color) => list.map((e) => ({ ...e, color }));
+  buildInstancedBoxes(powerMat, [...tint(conduits, 0x282e38), ...tint(boxBodies, 0x3a424d), ...tint(boxStripes, 0xf5b818)]);
+  buildInstancedBoxes(ledMat, [...tint(greenLeds, 0x52ff7f), ...tint(orangeLeds, 0xffae3d)]);
 
   return colliders;
 }
 
 // Lichtschacht durchs offene Tor
 export function createLightShaft(scene, { ROOM, GATE }) {
-  const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(GATE.w * 0.62, GATE.w * 0.4, 12, 4, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffc98a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false })
-  );
-  m.rotation.set(Math.PI / 2, Math.PI / 4, 0);
-  m.scale.set(1, 1, 0.7);
-  m.position.set(0, GATE.h * 0.45, -ROOM.z + 5);
+  // Einzelne Lichtlamellen vom Tor auf den Boden, laufen nach hinten weich aus
+  const pos = [], col = [];
+  const n = 5, len = 11, hw = GATE.w / 2;
+  const quad = (a, b, e, f, k) => {
+    for (const [p, i] of [[a, k], [b, k], [e, 0], [a, k], [e, 0], [f, 0]]) { pos.push(...p); col.push(i, i * 0.72, i * 0.4); }
+  };
+  for (let i = 0; i <= n; i++) {
+    const x = -hw + (GATE.w * i) / n;
+    quad([x, 0, -ROOM.z], [x, GATE.h, -ROOM.z], [x * 1.25, 1.2, -ROOM.z + len], [x * 1.25, 0, -ROOM.z + len], 0.03);
+  }
+  quad([-hw, GATE.h, -ROOM.z], [hw, GATE.h, -ROOM.z], [hw * 1.25, 0.4, -ROOM.z + len], [-hw * 1.25, 0.4, -ROOM.z + len], 0.03);
+  quad([-hw, 0.02, -ROOM.z], [hw, 0.02, -ROOM.z], [hw * 1.3, 0.02, -ROOM.z + len], [-hw * 1.3, 0.02, -ROOM.z + len], 0.45);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  }));
   scene.add(m);
   return m;
 }

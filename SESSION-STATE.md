@@ -17,7 +17,7 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=17`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=18`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -34,13 +34,15 @@
   - Nächster Tag startet nur noch automatisch, wenn nichts mehr kaufbar ist und die Messer scharf sind.
   - Nicht per Spieltest geprüft: Preise und Verschleißrate. Zum Tunen nur `config.js` ändern.
 
+- **Lebendige Halle (2026-12-21, Pauls Wunsch „nicht so stumpf“):** 4 neue Blender-Dateien + `life.js`. 3 Arbeiter-Roboter „Schrotti“ (winken, jubeln bei Geld, laufen, arbeiten), 2 große Fenster in der Nordwand mit Schrottplatz im Sonnenuntergang, 2 drehende Kräne, Rauch, Laster fährt bei Lieferung ans Tor und kippt ab, Decken-Förderer, 4 Lüfter, 4 Schrottberge, Sonnenstrahlen, bemalter Boden, bunte Dosen/Motoren (Farbdrehung pro Teil). Eingespart: Poster/Schilder in 1 Textur, Architektur und Bänder gebündelt.
+
 ---
 
 ## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
 - **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 20 GLBs + `favicon.svg` = 200).
 - **Performance (`renderer.info.render`):**
-  - Szenen-Pass (ohne Shadow-Update): **147 Draw Calls** (Ziel `< 150`), **63.852 Dreiecke**
-  - Inkl. Shadow-Pass: **198 Draw Calls**, **98.374 Dreiecke**
+  - Szenen-Pass (ohne Shadow-Update): **147 Draw Calls** am Startpunkt (Ziel `< 150`; aus der Südost-Ecke 152), **ca. 122.400 Dreiecke**
+  - Inkl. Shadow-Pass: **212 Draw Calls** (inkl. Bloom)
   - Mobil (`390×844`): **0 Fehler**, Schacht + Display sauber im Bild
 
 ---

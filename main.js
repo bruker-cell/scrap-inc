@@ -18,8 +18,9 @@ import {
   panelTexture, panelNormalTexture, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
   buildCraneRails, applyTierTheme,
-  VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
+  applyInstanceHue, batchSigns, floorPaintTexture, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
+import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -380,6 +381,15 @@ const lowerWallMats = [];
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
+  // Aufgemalte Zonen, Reifenspuren und Flecken über den ganzen Boden (kachelt nicht)
+  const paint = new THREE.Mesh(floorGeo, new THREE.MeshStandardMaterial({
+    map: floorPaintTexture(ROOM), transparent: true, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1,
+  }));
+  paint.rotation.x = -Math.PI / 2;
+  paint.position.y = 0.004;
+  paint.receiveShadow = true;
+  paint.renderOrder = -1;
+  scene.add(paint);
 
   const ORANGE = 0xf27d1a, GREEN = 0x219653;
   const upperWallMat = new THREE.MeshStandardMaterial({
@@ -392,12 +402,12 @@ const lowerWallMats = [];
   });
   upperWallMats.push(upperWallMat);
   lowerWallMats.push(lowerWallMat);
-  const wallBox = (w, h, d, color, x, y, z) => {
+  const wallBox = (w, h, d, color, x, y, z, worldUv = false) => {   // worldUv: Paneele laufen über Teilstücke hinweg durch
     const geo = new THREE.BoxGeometry(w, h, d);
     const uv = geo.attributes.uv;
     const rx = (w < d ? d : w) / 3;
     const ry = h / 3;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rx, uv.getY(i) * ry);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rx + (worldUv ? (x - w / 2) / 3 : 0), uv.getY(i) * ry + (worldUv ? (y - h / 2 - 2) / 3 : 0));
     const m = new THREE.Mesh(geo, color === ORANGE ? upperWallMat : lowerWallMat);
     m.position.set(x, y, z);
     m.castShadow = false;
@@ -426,7 +436,13 @@ const lowerWallMats = [];
   for (const sx of [-1, 1]) {
     const cx = sx * (GATE.w / 2 + sideW / 2);
     wallBox(sideW + 0.6, 2, 0.6, GREEN, cx, 1, -ROOM.z - 0.3);
-    wallBox(sideW + 0.6, ROOM.h - 2, 0.6, ORANGE, cx, 2 + (ROOM.h - 2) / 2, -ROOM.z - 0.3);
+    // Oberteil als Rahmen um das Fenster zum Schrottplatz
+    const { x0, x1, y0, y1 } = WINDOWS;
+    const outer = ROOM.x + 0.6, inner = GATE.w / 2;
+    wallBox(outer - inner, y0 - 2, 0.6, ORANGE, sx * (inner + outer) / 2, (2 + y0) / 2, -ROOM.z - 0.3, true);
+    wallBox(outer - inner, ROOM.h - y1, 0.6, ORANGE, sx * (inner + outer) / 2, (y1 + ROOM.h) / 2, -ROOM.z - 0.3, true);
+    wallBox(x0 - inner, y1 - y0, 0.6, ORANGE, sx * (inner + x0) / 2, (y0 + y1) / 2, -ROOM.z - 0.3, true);
+    wallBox(outer - x1, y1 - y0, 0.6, ORANGE, sx * (x1 + outer) / 2, (y0 + y1) / 2, -ROOM.z - 0.3, true);
   }
   wallBox(GATE.w, ROOM.h - GATE.h, 0.6, ORANGE, 0, GATE.h + (ROOM.h - GATE.h) / 2, -ROOM.z - 0.3);
   // Warnstreifen am Tor
@@ -483,6 +499,7 @@ let elevLamp;
 
 // Deko, Lichtschacht, Staub, Partikel
 const propColliders = buildProps(scene, { ROOM, GATE, EL, PIT });
+batchSigns(scene);
 function syncTierTheme() {
   applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
 }
@@ -644,7 +661,6 @@ function loadCc0Gltf(name, onOk) {
   loadCc0Gltf('skip_scrap', (gltf) => {
     if (makeInstancedFromGltf(gltf, skips)) {
       for (const sk of skips) {
-        addContactShadow(scene, sk.x, sk.z, 1.85, 2.55, 0.42);
         cc0Colliders.push({ x0: sk.x - 0.65, x1: sk.x + 0.65, z0: sk.z - 1.05, z1: sk.z + 1.05 });
       }
     }
@@ -667,8 +683,6 @@ function loadCc0Gltf(name, onOk) {
   ];
   loadCc0Gltf('control_terminal', (gltf) => {
     if (makeInstancedFromGltf(gltf, terminals, { castShadow: false })) {
-      addContactShadow(scene, -8.0, -13.9, 2.1, 1.7, 0.38);
-      addContactShadow(scene, -10.85, 4.3, 1.7, 2.1, 0.38);
       cc0Colliders.push({ x0: -8.9, x1: -7.1, z0: -14.6, z1: -13.2 });
       cc0Colliders.push({ x0: -11.55, x1: -10.15, z0: 3.4, z1: 5.2 });
     }
@@ -688,7 +702,6 @@ function loadCc0Gltf(name, onOk) {
     obj.position.set(5.8, 0, 13.3);
     obj.rotation.y = Math.PI / 2;
     scene.add(obj);
-    addContactShadow(scene, 5.8, 13.3, 5.7, 2.9, 0.48);
     cc0Colliders.push({ x0: 3.2, x1: 8.4, z0: 12.1, z1: 14.6 });
   });
   loadCc0Gltf('container_green', (gltf) => {
@@ -704,7 +717,6 @@ function loadCc0Gltf(name, onOk) {
     obj.position.set(-5.6, 0, 13.3);
     obj.rotation.y = Math.PI / 2;
     scene.add(obj);
-    addContactShadow(scene, -5.6, 13.3, 5.7, 2.9, 0.48);
     cc0Colliders.push({ x0: -8.2, x1: -3.0, z0: 12.1, z1: 14.6 });
   });
 
@@ -729,13 +741,19 @@ function loadCc0Gltf(name, onOk) {
       arm.userData.baseYaw = sp.ry;
       arm.userData.phase = sp.phase;
       scene.add(arm);
-      addContactShadow(scene, sp.x, sp.z, 1.55, 1.55, 0.42);
       cc0Props.robotArms.push(arm);
       cc0Colliders.push({ x0: sp.x - 0.58, x1: sp.x + 0.58, z0: sp.z - 0.58, z1: sp.z + 0.58 });
     }
   });
 
-  // Statische Kontakt-Schatten & Boden-Pfeile aus buildProps bündeln
+  // Statische Kontakt-Schatten (Deko, Container, Schrottberge) & Boden-Pfeile bündeln
+  addContactShadow(scene, -8.0, -13.9, 2.1, 1.7, 0.38);
+  addContactShadow(scene, -10.85, 4.3, 1.7, 2.1, 0.38);
+  addContactShadow(scene, 5.8, 13.3, 5.7, 2.9, 0.48);
+  addContactShadow(scene, -5.6, 13.3, 5.7, 2.9, 0.48);
+  for (const sk of skips) addContactShadow(scene, sk.x, sk.z, 1.85, 2.55, 0.42);
+  for (const sp of armSpots) addContactShadow(scene, sp.x, sp.z, 1.55, 1.55, 0.42);
+  addHeapShadows(scene);
   const propShadowGroup = new THREE.Group();
   propShadowGroup.name = 'mergedPropShadows';
   const toMove = [];
@@ -791,6 +809,8 @@ function loadCc0Gltf(name, onOk) {
       pts.name = 'batchedArchHalos';
       archGroup.add(pts);
     }
+    archGroup.traverse((ch) => { if (ch.isMesh && ch.material.side === THREE.DoubleSide) ch.userData.noMerge = true; });   // Lampenschirme: innen sichtbar
+    mergeFlatColorStaticGroup(archGroup, { namePrefix: 'mergedArchCol', castShadow: false });
     syncTierTheme();
   }
 })();
@@ -937,45 +957,14 @@ loadHeroModel('./assets/models/crane_claw.glb', (gltf) => {
 });
 
 const shaft = createLightShaft(scene, { ROOM, GATE });
+const life = createLife(scene, { ROOM, GATE, rim: RIM_OPTS });
 const updateDust = createDust(scene, { ROOM });
 const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
 const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
 const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
 
-// Draußen: Schrotthalde als Kulisse (1 InstancedMesh statt 160 Draw-Calls)
+// Draußen: Sonne (Schrottplatz, Kräne und Laster kommen aus life.js)
 (function buildOutside() {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.02, -ROOM.z - 60);
-  ground.receiveShadow = true;
-  scene.add(ground);
-  const colors = [0xe8791d, 0x2fa8d8, 0xb9c2cc, 0xd9531e, 0xf5c518, 0x3fd17a, 0x8a8f98];
-  const pileCount = 160;
-  const piles = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.05 }),
-    pileCount
-  );
-  piles.castShadow = false;
-  piles.receiveShadow = true;
-  const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
-  for (let i = 0; i < pileCount; i++) {
-    const s = rand(0.6, 2.2);
-    dummy.position.set(rand(-40, 40), s * 0.4, -ROOM.z - rand(4, 50));
-    dummy.rotation.set(0, rand(0, 3), 0);
-    dummy.scale.set(s, s * rand(0.5, 1.2), s * rand(0.6, 1.4));
-    dummy.updateMatrix();
-    piles.setMatrixAt(i, dummy.matrix);
-    col.setHex(colors[(Math.random() * colors.length) | 0]);
-    piles.setColorAt(i, col);
-  }
-  piles.instanceMatrix.needsUpdate = true;
-  if (piles.instanceColor) piles.instanceColor.needsUpdate = true;
-  scene.add(piles);
-  // Kran als Silhouette
-  box(0.8, 22, 0.8, 0x2b2b2b, -18, 11, -ROOM.z - 25, { noShadow: true });
-  box(22, 0.6, 0.6, 0x2b2b2b, -9, 22, -ROOM.z - 25, { noShadow: true });
   // Größere warme Sonnenuntergangs-Sonne mit weichem Glow-Ring dahinter
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = glowCanvas.height = 128;
@@ -1102,7 +1091,9 @@ function createShredder(idx, x, z, beltZ1) {
     root.add(m);
     return m;
   };
-  rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2);
+  const beltBody = new THREE.Group();
+  root.add(beltBody);
+  beltBody.attach(rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2));
   const beltDrawLen = Math.max(0.5, beltLen - 0.1);
   const beltTex = conveyorBeltTexture();
   const beltRepeatY = Math.max(1, Math.round(beltDrawLen / 1.1));
@@ -1116,7 +1107,8 @@ function createShredder(idx, x, z, beltZ1) {
   root.add(beltTrack);
   const binD = idx === 0 ? 1.4 : 0.9;
   const binZ = idx === 0 ? beltZ1 + 0.9 : beltZ1 + 0.55;
-  rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ);
+  beltBody.attach(rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ));
+  mergeFlatColorStaticGroup(beltBody, { namePrefix: 'mergedBeltBody' });
 
   return { idx, root, x, z, w, d, h, beltZ0, beltZ1, beltDrawLen, beltTex, beltRepeatY, machineGroup, machineBody, procMeshes, hopperHalo, hopperHit, rollers, statusLight, machineGlow };
 }
@@ -1628,6 +1620,7 @@ const SCRAP_GLB_SPECS = {
 const SCRAP_KIND_KEYS = ['blech', 'motor', 'elektronik', 'bitcoin'];
 const NORMAL_INSTANCE_COLOR = new THREE.Color(1, 1, 1);
 const SHINY_INSTANCE_COLOR = new THREE.Color(2.05, 1.65, 0.42);
+const SCRAP_HUES = [0, 0, 0.6, 1.9, 2.9, 3.9, 4.9];   // Farbdrehung (Radiant), damit nicht jede Dose gleich aussieht
 const scrapInstMat = new THREE.Matrix4();
 const scrapShinyScaleMat = new THREE.Matrix4().makeScale(1.12, 1.12, 1.12);
 const scrapInstancing = {
@@ -1673,6 +1666,7 @@ function syncScrapInstances() {
       im.setMatrixAt(idx, g.matrixWorld);
       im.setColorAt(idx, NORMAL_INSTANCE_COLOR);
     }
+    im.geometry.attributes.aHue.array[idx] = g.userData.bitcoin || g.userData.shiny ? 0 : SCRAP_HUES[g.id % SCRAP_HUES.length];
     scrapInstancing.owners[kind][idx] = raycastOwner;
     counts[kind] = idx + 1;
   };
@@ -1694,6 +1688,7 @@ function syncScrapInstances() {
     im.count = counts[k];
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.geometry.attributes.aHue.needsUpdate = true;
   }
 }
 
@@ -1722,6 +1717,8 @@ function syncScrapInstances() {
               : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.35 });
             mat.vertexColors = Boolean(geo.attributes.color);
             applyStylizedRim(mat, RIM_OPTS);
+            applyInstanceHue(mat);
+            geo.setAttribute('aHue', new THREE.InstancedBufferAttribute(new Float32Array(SCRAP_INSTANCE_CAP), 1));
             if (kind === 'bitcoin') {
               scrapInstancing.bitcoinMat = mat;
             }
@@ -2825,6 +2822,7 @@ function awardPitScrap(item, originPos = null) {
   }
   state.money += payout;
   addEarned(payout);
+  life.payout();
   recordScrap(item);
   state.pitCount = (state.pitCount || 0) + 1;
   state.pitEarned = (state.pitEarned || 0) + payout;
@@ -2914,6 +2912,7 @@ function useBucket() {
 // ---------- Update ----------
 const BEAMS = [
   ...propColliders,
+  ...HEAP_COLLIDERS,
   { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 },
   { x0: MACHINE.x - MACHINE.w / 2 - 0.5, x1: MACHINE.x + MACHINE.w / 2 + 0.5, z0: MACHINE.z - MACHINE.d / 2 - 0.5, z1: MACHINE.z + MACHINE.d / 2 + 0.5 },
 ];
@@ -2929,6 +2928,7 @@ function blocked(x, z) {
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
   if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
+  if (life.blocks(x, z, player.x, player.z)) return true;
   if (cc0Colliders.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
@@ -3662,6 +3662,7 @@ function tick(dt) {
         }
         state.money += payout;
         addEarned(payout);
+        life.payout();
         countScrap(item);
         const isBtc = !!(item && item.bitcoin);
         popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
@@ -3771,6 +3772,7 @@ function tick(dt) {
         }
         state.money += payout;
         addEarned(payout);
+        life.payout();
         const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
         popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
         if (g.userData.bitcoin) {
@@ -3795,7 +3797,8 @@ function tick(dt) {
     }
   }
 
-  shaft.material.opacity = 0.14 * state.gateOpen;
+  shaft.material.opacity = state.gateOpen;
+  life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
   vacParticles.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
 
@@ -4009,6 +4012,7 @@ window.__game = {
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderFrame(); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
+  life,
   lookTarget,
   pushMoneyFeed,
 };
