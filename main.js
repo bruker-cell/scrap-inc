@@ -14,12 +14,12 @@ import {
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
-  setupLook, concreteTexture, concreteNormalTexture, concreteRoughnessTexture,
-  panelTexture, panelNormalTexture, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
+  setupLook, floorMaterial, updateInteriorEnv, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
   buildCraneRails, applyTierTheme,
-  applyInstanceHue, batchSigns, floorPaintTexture, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
+  applyInstanceHue, batchSigns, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
+import { createLook, expandInstances, mergeLamps, punchColors, rollDoorTexture } from './look.js';
 import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
@@ -151,6 +151,7 @@ function loadHeroModel(url, onLoaded) {
               }
             }
           });
+          if (!url.includes('vacuum')) punchColors(gltf.scene);
           onLoaded(gltf);
         } catch (err) {
           /* Fallback auf prozedurales Modell bleibt erhalten */
@@ -199,7 +200,7 @@ const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerH
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-scene.add(new THREE.HemisphereLight(0xfff3de, 0x5c4636, 1.18));
+scene.add(new THREE.HemisphereLight(0xfff3de, 0xb3a493, 1.05));
 const sun = new THREE.DirectionalLight(0xffe0b0, 1.75);
 sun.position.set(6, 14, 8);
 sun.castShadow = true;
@@ -254,37 +255,11 @@ function getPlainBoxMat(color, metal, emissive) {
   return mat;
 }
 
-const PANEL = panelTexture();
-const PANEL_NORMAL = panelNormalTexture();
-const PANEL_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
-function panelMap(w, h, d) {                    // Paneel-Textur passend zur Wandgröße kacheln
-  const t = PANEL.clone();
-  t.needsUpdate = true;
-  t.repeat.set((w < d ? d : w) / 3, h / 3);
-  return t;
-}
-function panelNormalMap(w, h, d) {
-  const t = PANEL_NORMAL.clone();
-  t.needsUpdate = true;
-  t.repeat.set((w < d ? d : w) / 3, h / 3);
-  return t;
-}
 function box(w, h, d, color, x, y, z, opts = {}) {
-  const panel = opts.panel ?? (color === 0xf27d1a || color === 0x219653);   // Wandfarben bekommen Paneele
   const metal = opts.metal ?? 0.05;
   const emissive = opts.emissive ?? 0x000000;
   let mat;
-  if (panel) {
-    mat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.78,
-      metalness: metal,
-      emissive,
-      map: panelMap(w, h, d),
-      normalMap: panelNormalMap(w, h, d),
-      normalScale: PANEL_NORMAL_SCALE,
-    });
-  } else if (opts.uniqueMat) {
+  if (opts.uniqueMat) {
     mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: metal, emissive });
   } else {
     mat = getPlainBoxMat(color, metal, emissive);
@@ -294,7 +269,7 @@ function box(w, h, d, color, x, y, z, opts = {}) {
   m.castShadow = opts.noShadow ? false : true;
   m.receiveShadow = true;
   if (opts.dynamic) m.userData.dynamic = true;
-  (opts.parent || (panel || opts.dynamic ? scene : staticHallGroup)).add(m);
+  (opts.parent || (opts.dynamic ? scene : staticHallGroup)).add(m);
   return m;
 }
 
@@ -332,18 +307,11 @@ const PIT = {
   standZ: 0.82,
 };
 
+const look = createLook(scene, { ROOM, GATE, EL, PIT, WINDOWS, rim: RIM_OPTS });
 const upperWallMats = [];
 const lowerWallMats = [];
 (function buildRoom() {
-  // Boden: Beton mit Flecken + PBR Normal- & Roughness-Map + echtem Achteck-Loch für den Abgabe-Schacht (1 Draw Call)
-  const tex = concreteTexture();
-  tex.repeat.set(ROOM.x / 2, ROOM.z / 2);
-  const floorNormal = concreteNormalTexture().clone();
-  floorNormal.needsUpdate = true;
-  floorNormal.repeat.set(ROOM.x / 2, ROOM.z / 2);
-  const floorRough = concreteRoughnessTexture().clone();
-  floorRough.needsUpdate = true;
-  floorRough.repeat.set(ROOM.x / 2, ROOM.z / 2);
+  // Boden: glänzende Creme-Fliesen + echtes Achteck-Loch für den Abgabe-Schacht (1 Draw Call)
   const floorShape = new THREE.Shape();
   floorShape.moveTo(-ROOM.x, -ROOM.z);
   floorShape.lineTo(ROOM.x, -ROOM.z);
@@ -368,52 +336,15 @@ const lowerWallMats = [];
   for (let i = 0; i < floorUv.count; i++) {
     floorUv.setXY(i, (floorUv.getX(i) + ROOM.x) / (ROOM.x * 2), (floorUv.getY(i) + ROOM.z) / (ROOM.z * 2));
   }
-  const floor = new THREE.Mesh(
-    floorGeo,
-    new THREE.MeshStandardMaterial({
-      map: tex,
-      normalMap: floorNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughnessMap: floorRough,
-      roughness: 1.0,
-    })
-  );
+  const floor = new THREE.Mesh(floorGeo, floorMaterial(ROOM));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
-  // Aufgemalte Zonen, Reifenspuren und Flecken über den ganzen Boden (kachelt nicht)
-  const paint = new THREE.Mesh(floorGeo, new THREE.MeshStandardMaterial({
-    map: floorPaintTexture(ROOM), transparent: true, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1,
-  }));
-  paint.rotation.x = -Math.PI / 2;
-  paint.position.y = 0.004;
-  paint.receiveShadow = true;
-  paint.renderOrder = -1;
-  scene.add(paint);
-
   const ORANGE = 0xf27d1a, GREEN = 0x219653;
-  const upperWallMat = new THREE.MeshStandardMaterial({
-    color: ORANGE, roughness: 0.78, metalness: 0.05,
-    map: PANEL, normalMap: PANEL_NORMAL, normalScale: PANEL_NORMAL_SCALE,
-  });
-  const lowerWallMat = new THREE.MeshStandardMaterial({
-    color: GREEN, roughness: 0.78, metalness: 0.05,
-    map: PANEL, normalMap: PANEL_NORMAL, normalScale: PANEL_NORMAL_SCALE,
-  });
-  upperWallMats.push(upperWallMat);
-  lowerWallMats.push(lowerWallMat);
-  const wallBox = (w, h, d, color, x, y, z, worldUv = false) => {   // worldUv: Paneele laufen über Teilstücke hinweg durch
-    const geo = new THREE.BoxGeometry(w, h, d);
-    const uv = geo.attributes.uv;
-    const rx = (w < d ? d : w) / 3;
-    const ry = h / 3;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rx + (worldUv ? (x - w / 2) / 3 : 0), uv.getY(i) * ry + (worldUv ? (y - h / 2 - 2) / 3 : 0));
-    const m = new THREE.Mesh(geo, color === ORANGE ? upperWallMat : lowerWallMat);
-    m.position.set(x, y, z);
-    m.castShadow = false;
-    m.receiveShadow = true;
-    staticHallGroup.add(m);
-    return m;
+  // Wandkörper liegen 7 cm hinter der Raumgrenze, davor sitzen die Farbpaneele aus look.js
+  const wallBox = (w, h, d, color, x, y, z) => {
+    const sx = Math.abs(x) > ROOM.x ? Math.sign(x) * 0.07 : 0, sz = Math.abs(z) > ROOM.z ? Math.sign(z) * 0.07 : 0;
+    return box(w, h, d, 0x4a3d38, x + sx, y, z + sz, { noShadow: true });
   };
   // Seitenwände: unten grün, oben orange
   for (const sx of [1]) {
@@ -445,24 +376,13 @@ const lowerWallMats = [];
     wallBox(outer - x1, y1 - y0, 0.6, ORANGE, sx * (x1 + outer) / 2, (y0 + y1) / 2, -ROOM.z - 0.3, true);
   }
   wallBox(GATE.w, ROOM.h - GATE.h, 0.6, ORANGE, 0, GATE.h + (ROOM.h - GATE.h) / 2, -ROOM.z - 0.3);
-  // Warnstreifen am Tor
-  const hz = hazardTexture();
-  hz.repeat.set(1, 4);
-  const gateHzMat = new THREE.MeshStandardMaterial({ map: hz });
-  for (const sx of [-1, 1]) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.4, GATE.h, 0.7), gateHzMat);
-    m.position.set(sx * (GATE.w / 2 + 0.2), GATE.h / 2, -ROOM.z - 0.3);
-    staticHallGroup.add(m);
-  }
-  // Decke und Lichtbänder
-  const ceil = box(ROOM.x * 2 + 1.2, 0.4, ROOM.z * 2 + 1.2, 0x666d78, 0, ROOM.h + 0.2, 0, { noShadow: true });
+  // Lichtbänder (die helle Decke steckt in look.js)
   for (let z = -10; z <= 10; z += 10) box(ROOM.x * 2 - 4, 0.1, 0.8, 0xffffff, 0, ROOM.h - 0.05, z, { emissive: 0xffffff, noShadow: true });
 })();
 
 // Tor-Rolltor
-const doorTex = hazardTexture();
-doorTex.repeat.set(3, 3);
-const door = new THREE.Mesh(new THREE.BoxGeometry(GATE.w, GATE.h, 0.25), new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.6, metalness: 0.3 }));
+const doorTex = rollDoorTexture();
+const door = new THREE.Mesh(new THREE.BoxGeometry(GATE.w, GATE.h, 0.25), new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.5, metalness: 0.05 }));
 door.position.set(0, GATE.h / 2, -ROOM.z + 0.2);
 door.castShadow = true;
 scene.add(door);
@@ -486,9 +406,9 @@ let elevLamp;
   const light = new THREE.PointLight(0xffe0b0, 12, 9);
   light.position.set(X0 - 1.6, EL.h - 0.5, 0);
   scene.add(light);
-  const hz = hazardTexture(); hz.repeat.set(1, 2);
   for (const sz of [-1, 1]) {
-    const d = new THREE.Mesh(new THREE.BoxGeometry(0.12, EL.h, EL.w / 2), new THREE.MeshStandardMaterial({ map: hz, roughness: 0.5, metalness: 0.3 }));
+    const hz = rollDoorTexture(sz > 0);
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.12, EL.h, EL.w / 2), new THREE.MeshStandardMaterial({ map: hz, roughness: 0.5, metalness: 0.05 }));
     d.position.set(-ROOM.x - 0.1, EL.h / 2, sz * EL.w / 4);
     d.userData.sz = sz;
     scene.add(d);
@@ -501,7 +421,9 @@ let elevLamp;
 const propColliders = buildProps(scene, { ROOM, GATE, EL, PIT });
 batchSigns(scene);
 function syncTierTheme() {
-  applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+  const theme = applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+  look.setTheme(theme);
+  updateInteriorEnv(renderer, ROOM, theme);
 }
 syncTierTheme();
 
@@ -835,7 +757,13 @@ craneTrolley.position.set(0, craneTrolleyY, 0);
 craneRails.bridge.position.z = -6;
 craneRails.bridge.add(craneTrolley);
 mergeStaticGroupByMaterial(craneRails.bridge, { splitByShadow: true, namePrefix: 'mergedCraneBridge' });
+expandInstances(craneRails.bridge);
 mergeFlatColorStaticGroup(craneRails.bridge, { namePrefix: 'mergedCraneBridgeCol', castShadow: false });
+
+craneRails.bridge.userData.dynamic = true;
+expandInstances(craneRails.root);
+mergeStaticGroupByMaterial(craneRails.root, { namePrefix: 'mergedCraneRails' });
+mergeFlatColorStaticGroup(craneRails.root, { namePrefix: 'mergedCraneRailsCol', castShadow: false });
 
 const craneProcMeshes = [];
 const craneProcBody = new THREE.Mesh(
@@ -969,23 +897,20 @@ const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = glowCanvas.height = 128;
   const gg = glowCanvas.getContext('2d');
-  const grad = gg.createRadialGradient(64, 64, 14, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(255, 220, 120, 0.9)');
-  grad.addColorStop(0.45, 'rgba(255, 145, 45, 0.45)');
-  grad.addColorStop(1, 'rgba(255, 100, 20, 0)');
+  const grad = gg.createRadialGradient(64, 64, 29, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255, 222, 130, 1)');
+  grad.addColorStop(0.04, 'rgba(255, 196, 96, 0.75)');
+  grad.addColorStop(0.4, 'rgba(255, 170, 70, 0.3)');
+  grad.addColorStop(1, 'rgba(255, 140, 50, 0)');
   gg.fillStyle = grad;
   gg.fillRect(0, 0, 128, 128);
-  const glowTex = new THREE.CanvasTexture(glowCanvas);
-  const sunGlow = new THREE.Mesh(
-    new THREE.CircleGeometry(21, 32),
-    new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
-  );
-  sunGlow.position.set(5, 10.5, -ROOM.z - 84);
-  scene.add(sunGlow);
-  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), new THREE.MeshBasicMaterial({ color: 0xffd778, fog: false }));
+  const sunTex = new THREE.CanvasTexture(glowCanvas);
+  sunTex.colorSpace = THREE.SRGBColorSpace;
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(21, 32), new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false, fog: false }));
   sunDisc.position.set(5, 10.5, -ROOM.z - 82);
   scene.add(sunDisc);
 })();
+mergeLamps(scene, [staticHallGroup, scene.getObjectByName('staticPropsArch')], (m) => m.isMeshBasicMaterial || (!m.map && m !== scene.userData.pipeLedMat && m.emissive?.r > 0.1));
 mergeStaticGroupByMaterial(staticHallGroup, { splitByShadow: true, namePrefix: 'mergedHall' });
 mergeFlatColorStaticGroup(staticHallGroup, { namePrefix: 'mergedHallCol', castShadow: false });
 
@@ -1179,7 +1104,7 @@ const furnace = (function createFurnace() {
   root.add(stackRing);
   procMeshes.push(stackRing);
 
-  const fireLight = new THREE.PointLight(0xff5500, 14, 11);
+  const fireLight = new THREE.PointLight(0xff8a35, 14, 9);
   fireLight.position.set(-1.35, 1.2, 0);
   root.add(fireLight);
   const mouthHalo = addGlowHalo(root, { color: 0xff8a24, size: 2.3, opacity: 0.55, pos: [-FURNACE.w / 2 - 0.14, 1.02, 0] });
@@ -1192,6 +1117,7 @@ const furnace = (function createFurnace() {
 })();
 
 loadHeroModel('./assets/models/furnace.glb', (gltf) => {
+  gltf.scene.traverse((o) => { if (o.material?.name === 'FurnaceFire') { o.material.color.setHex(0x3a2408); o.material.emissive.setRGB(1, 1.5, 0.45); o.material.emissiveIntensity = 1.05; } });   // satt orange statt rosa
   mergeStaticGroupByMaterial(gltf.scene, { namePrefix: 'mergedFurnaceHero' });
   mergeFlatColorStaticGroup(gltf.scene, { namePrefix: 'mergedFurnaceCol' });
   heroTemplates.furnace = gltf.scene;
@@ -1461,7 +1387,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   const beacons = obj.getObjectByName('PitBeacons');
   const display = obj.getObjectByName('PitDisplayScreen');
 
-  const dynNodes = [rollerL, rollerR, glowRingL, glowRingR, glowCore, beacons, display];
+  const dynNodes = [rollerL, rollerR, glowCore, beacons, display];
   for (const n of dynNodes) {
     if (!n) continue;
     n.userData.dynamic = true;
@@ -1503,7 +1429,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   let glowCoreMat = null;
   if (glowCore) {
     glowCore.traverse((ch) => {
-      if (ch.isMesh && ch.material && ch.material.emissive) glowCoreMat = ch.material;
+      if (ch.isMesh && ch.material && ch.material.emissive) { glowCoreMat = ch.material; glowCoreMat.emissive.setRGB(1, 1.5, 0.45); }
     });
   }
 
@@ -1515,13 +1441,17 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
     const savedRot = rNode.rotation.clone();
     const savedScale = rNode.scale.clone();
     if (rNode.parent) rNode.parent.remove(rNode);
+    const spin = new THREE.Group();                 // Walze komplett in 1 Mesh: Kernwelle als Kind der Dreh-Gruppe
+    spin.name = rNode.name; rNode.name += 'Core';
+    rNode.position.set(0, 0, 0); rNode.rotation.set(0, 0, 0); rNode.scale.set(1, 1, 1);
+    spin.add(rNode);
     rNode.traverse((ch) => { ch.userData.dynamic = false; });
-    mergeFlatColorStaticGroup(rNode, { namePrefix: 'mergedPitRoller', castShadow: false, receiveShadow: true });
-    rNode.position.copy(savedPos);
-    rNode.rotation.copy(savedRot);
-    rNode.scale.copy(savedScale);
-    rNode.userData.dynamic = true;
-    detachedRollers.push(rNode);
+    mergeFlatColorStaticGroup(spin, { namePrefix: 'mergedPitRoller', castShadow: false, receiveShadow: true });
+    spin.position.copy(savedPos);
+    spin.rotation.copy(savedRot);
+    spin.scale.copy(savedScale);
+    spin.userData.dynamic = true;
+    detachedRollers.push(spin);
   }
 
   // Statische Teile des Schachts per Material + Vertex-Farben zusammenfassen, damit Draw Calls < 150 bleiben
@@ -1532,8 +1462,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   dropoffPit.procGroup.visible = false;
   dropoffPit.root.add(obj);
   dropoffPit.heroModel = obj;
-  if (rollerL) dropoffPit.rollerL = rollerL;
-  if (rollerR) dropoffPit.rollerR = rollerR;
+  if (detachedRollers.length === 2) [dropoffPit.rollerL, dropoffPit.rollerR] = detachedRollers;
   if (glowCoreMat) dropoffPit.glowCoreMat = glowCoreMat;
   dropoffPit.beaconMats = beaconMats;
   if (display) dropoffPit.displayMesh = display;
@@ -3242,7 +3171,7 @@ function tick(dt) {
     if (dropoffPit.rollerL) dropoffPit.rollerL.rotation.z += dt * rollerSpeed;
     if (dropoffPit.rollerR) dropoffPit.rollerR.rotation.z -= dt * rollerSpeed;
     if (dropoffPit.glowCoreMat && dropoffPit.glowCoreMat.emissive) {
-      dropoffPit.glowCoreMat.emissiveIntensity = 1.45 + Math.sin(nowSec * 3.8) * 0.42 + (state.pitSpinBoost || 0) * 0.35;
+      dropoffPit.glowCoreMat.emissiveIntensity = 0.95 + Math.sin(nowSec * 3.8) * 0.2 + (state.pitSpinBoost || 0) * 0.35;
     }
     for (let bi = 0; bi < dropoffPit.beaconMats.length; bi++) {
       const bm = dropoffPit.beaconMats[bi];
@@ -3578,7 +3507,7 @@ function tick(dt) {
 
   // Schmelzofen: Feuerlicht, Hitzefunken & Barren-Veredelung
   if (furnace.root.visible) {
-    furnace.fireLight.intensity = 13 + Math.sin(nowSec * 9) * 3.5 + Math.cos(nowSec * 17) * 1.5;
+    furnace.fireLight.intensity = 9 + Math.sin(nowSec * 9) * 2.5 + Math.cos(nowSec * 17) * 1.5;
     furnace.fireMat.emissiveIntensity = 1.7 + Math.sin(nowSec * 8) * 0.4;
     const fPulse = 1 + Math.sin(nowSec * 9) * 0.08;
     furnace.mouthHalo.scale.set(2.3 * fPulse, 2.3 * fPulse, 1);
@@ -3798,6 +3727,7 @@ function tick(dt) {
   }
 
   shaft.material.opacity = state.gateOpen;
+  look.update(dt, state, progress.stats);
   life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
   vacParticles.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
@@ -4013,6 +3943,7 @@ window.__game = {
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
   life,
+  hallLook: look,
   lookTarget,
   pushMoneyFeed,
 };

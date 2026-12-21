@@ -142,7 +142,7 @@ def make_hazard_texture(name="TexPitHazard", w=128, h=64):
     edge = np.clip((np.minimum(y, h - 1 - y) / 7.0), 0.0, 1.0)
     scuff = (1.0 - edge) * 0.22
 
-    yellow = np.array([0.92, 0.68, 0.05], dtype=np.float32)
+    yellow = np.array([1.0, 0.76, 0.06], dtype=np.float32)
     dark = np.array([0.11, 0.13, 0.16], dtype=np.float32)
     col = dark[None, None, :] * (1.0 - stripe[:, :, None]) + yellow[None, None, :] * stripe[:, :, None]
     col = col * 0.96 + scuff[:, :, None] * np.array([0.14, 0.14, 0.13])
@@ -487,7 +487,7 @@ def add_oct_shaft_walls(name, mat):
         bm.faces.new((outer_top[s], outer_top[ns], outer_bot[ns], outer_bot[s]))
     bm.faces.new(list(reversed(outer_bot)))
 
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # Normalen bleiben wie gebaut: Innenwand zeigt in den Schacht (recalc würde sie nach außen drehen)
     bm.to_mesh(me)
     bm.free()
     obj = bpy.data.objects.new(name, me)
@@ -835,63 +835,35 @@ def build_dropoff_pit():
         mat=m_blue,
     )
 
-    # 3. Dunkle Gruben-Wanne unter dem Gitter (verhindert Durchsicht zwischen Gitterstäben)
+    # 3. Dicker dunkler Stahlrahmen rund um die Öffnung
     add_oct_ring(
-        "PitGrateBasin",
+        "PitOuterFrame",
         profile_rz=[
             (1.90, -0.08),
-            (1.90, 0.03),
-            (2.40, 0.03),
-            (2.40, -0.08),
+            (1.90, 0.19),
+            (1.96, 0.21),
+            (2.66, 0.13),
+            (2.76, 0.05),
+            (2.76, -0.02),
         ],
         mat=m_dark,
     )
 
-    # 4. Äußerer dicker blauer Stahlrahmen (liegt leicht erhöht 0..0.24 m auf dem Hallenboden)
-    add_oct_ring(
-        "PitOuterFrame",
-        profile_rz=[
-            (2.34, -0.02),
-            (2.34, 0.22),
-            (2.42, 0.24),
-            (2.70, 0.14),
-            (2.76, 0.08),
-            (2.76, -0.02),
-        ],
-        mat=m_blue,
-    )
-
-    # 5. Schräge gelb-schwarze Warnstreifen-Lippe klar über dem blauen Rahmen aufgesetzt
+    # 4. Breites gelb-schwarzes Warnstreifen-Band auf dem ganzen Rahmen
     add_oct_hazard_band(
         "PitHazardLip",
-        r_in=2.41,
-        z_in=0.252,
-        r_out=2.69,
-        z_out=0.158,
+        r_in=1.98,
+        z_in=0.222,
+        r_out=2.64,
+        z_out=0.147,
         thickness=0.018,
         mat=m_hz,
-        repeats_per_side=1.5,
+        repeats_per_side=1.0,
     )
 
-    # 6. Umlaufende schwere Metall-Gitterstäbe innen am Rand (ohne teure Bevels -> extrem schlank)
-    grate_r_mid = 2.14
-    grate_len = 0.44
-    grate_z = 0.115
     for side_i in range(8):
         ang = side_i * (math.pi / 4.0)
         ca, sa = math.cos(ang), math.sin(ang)
-        tx, ty = -sa, ca
-        for off_t in (-0.48, -0.16, 0.16, 0.48):
-            px = ca * grate_r_mid + tx * off_t
-            py = sa * grate_r_mid + ty * off_t
-            add_box(
-                f"GrateBar_{side_i}_{off_t}",
-                (grate_len, 0.068, 0.075),
-                (px, py, grate_z),
-                m_steel,
-                bevel=0.0,
-                rot=(0, 0, ang),
-            )
         # Vertikale Stützrippe an jeder der 8 Schacht-Innenecken
         v_ang = (side_i + 0.5) * (math.pi / 4.0)
         rc = (PIT_INRADIUS - 0.07) / math.cos(math.pi / 8.0)
@@ -994,6 +966,16 @@ def build_dropoff_pit():
     fc.loops[1][uv_l].uv = (1.0, 0.0)
     fc.loops[2][uv_l].uv = (1.0, 1.0)
     fc.loops[3][uv_l].uv = (0.0, 1.0)
+    # Glühende Felder an den 8 Schachtwänden, oberhalb vom Schrott (gleiches Material, gleicher Draw Call)
+    for side_i in range(8):
+        a = side_i * math.pi / 4.0
+        nx, ny = math.cos(a), math.sin(a)
+        pts = []
+        for off_t, r, z in ((-0.58, 1.76, -0.56), (0.58, 1.76, -0.56), (0.58, 1.80, -0.15), (-0.58, 1.80, -0.15)):
+            pts.append(bm_c.verts.new((nx * r - ny * off_t, ny * r + nx * off_t, z)))
+        fw = bm_c.faces.new(list(reversed(pts)))
+        for loop, uv in zip(fw.loops, ((0.25, 0.15), (0.75, 0.15), (0.6, 0.55), (0.4, 0.55))):
+            loop[uv_l].uv = uv
     bm_c.to_mesh(me_core)
     bm_c.free()
     core_obj = bpy.data.objects.new("PitGlowCore", me_core)

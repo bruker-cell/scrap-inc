@@ -27,6 +27,7 @@ OUT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "a
 
 ORANGE, BLUE, NAVY, CREAM = 0xF27D1A, 0x1F7FDC, 0x173A66, 0xF6EBD2
 YELLOW, RED, GREEN, CYAN = 0xFFC21F, 0xE23D2B, 0x2FA45A, 0x35D6F2
+FRAME, GLOW = 0x5F7391, 0xFFD21F
 DARK, STEEL, PURPLE, BROWN = 0x232933, 0x9AA8B6, 0x8B4FD0, 0x6A4630
 TOY = [ORANGE, BLUE, CREAM, RED, YELLOW, GREEN, CYAN, PURPLE, STEEL]
 
@@ -627,20 +628,18 @@ def build_hall():
             p.cyl(.05, .06, (cx - w / 2 + w * i / 7, y0, -14.7), STEEL, (math.pi / 2, 0, 0), 6)
         leaf_box(p, rng, cx - s * 1.6, y0 + .3, -14.55, 1.9)
         leaf_box(p, rng, cx + s * 2.0, y0 + .3, -14.55, 1.2)
-        # Tor-Portal
-        p.box((.75, 5.0, .55), (s * 3.85, 2.5, -14.75), BLUE, bevel=.09)
-        p.box((.95, .55, .8), (s * 3.85, .27, -14.7), DARK, bevel=.06)
-        for i in range(4):
-            p.box((.78, .16, .57), (s * 3.85, .95 + i * .34, -14.74), YELLOW if i % 2 == 0 else DARK)
-        p.box((1.9, .6, .5), (s * 3.05, 5.02, -14.32), BLUE, (0, 0, s * -.42), bevel=.07)
-        g.box((.12, 2.7, .04), (s * 3.85, 3.55, -14.46), 0x9BF3FF)
-        # kleine Laternen am Portal
-        p.box((.3, .42, .3), (s * 3.85, 5.2, -14.7), DARK, bevel=.03)
-        g.box((.2, .26, .32), (s * 3.85, 5.2, -14.7), 0xFFD27A)
-    p.box((5.0, .62, .5), (0, 5.24, -14.32), BLUE, bevel=.07)
-    for i in range(9):
-        p.box((.3, .3, .04), (-2.2 + i * .55, 5.24, -14.06), YELLOW if i % 2 == 0 else DARK, (0, 0, .78))
-    g.box((4.6, .07, .06), (0, 4.98, -14.08), 0x9BF3FF)
+        # Tor-Portal: dicker Rahmen mit gelber Leuchtleiste und Warnstreifen
+        p.box((.95, 4.7, .6), (s * 3.5, 2.35, -14.75), FRAME, bevel=.1)
+        p.box((1.2, .5, .85), (s * 3.55, .25, -14.68), DARK, bevel=.06)
+        for i in range(7):                             # schräge Warnstreifen unten
+            p.box((.6, .15, .04), (s * 3.5, .78 + i * .24, -14.43), YELLOW if i % 2 == 0 else DARK, (0, 0, s * .5))
+        p.box((1.75, .95, .6), (s * 2.95, 4.98, -14.75), FRAME, (0, 0, s * -.72), bevel=.1)
+        g.box((.16, 2.05, .07), (s * 3.62, 3.62, -14.42), GLOW)
+        g.box((1.2, .16, .07), (s * 3.22, 4.99, -14.42), GLOW, (0, 0, s * -.76))
+        for y in (.95, 2.2):
+            p.cyl(.09, .06, (s * 3.83, y, -14.43), STEEL, (math.pi / 2, 0, 0), 6)
+    p.box((5.6, .95, .6), (0, 5.12, -14.75), FRAME, bevel=.1)
+    g.box((5.7, .16, .07), (0, 5.4, -14.42), GLOW)
     # Decken-Schiene (Rundkurs) mit Haltern
     X, Z, Y, R = 10.75, 13.95, 7.55, 1.2
     for x in (-X, X):

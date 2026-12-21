@@ -46,7 +46,7 @@ function sunBeamGeometry(rects, zWall) {
       const xa = x0 + (x1 - x0) * (i + 0.05) / panes, xb = x0 + (x1 - x0) * (i + 0.95) / panes;
       const hit = (x, y) => { const t = Math.max(0.01, y) / -SUN_DIR[1]; return [x + SUN_DIR[0] * t, 0.02, zWall + t]; };
       const [p, q, r, s] = [hit(xa, y0), hit(xb, y0), hit(xb, y1), hit(xa, y1)];
-      for (const [v, k] of [[p, 0.3], [q, 0.3], [r, 0.08], [p, 0.3], [r, 0.08], [s, 0.08]]) { pos.push(...v); col.push(c[0] * k, c[1] * k, c[2] * k); }
+      for (const [v, k] of [[p, 0.13], [q, 0.13], [r, 0.04], [p, 0.13], [r, 0.04], [s, 0.04]]) { pos.push(...v); col.push(c[0] * k, c[1] * k, c[2] * k); }
     }
   }
   const g = new THREE.BufferGeometry();
