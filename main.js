@@ -21,6 +21,7 @@ import {
   applyInstanceHue, batchSigns, floorPaintTexture, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
 import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
+import { createGoals } from './goals.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -2206,6 +2207,16 @@ function updateEventHud() {
 }
 updateMilestoneHud(true);
 
+// Ziele: Tagesaufträge und Tutorial (goals.js)
+const goals = createGoals({
+  scene, camera, state, progress, floorScrap, stat, config: CONFIG, addEarned, save: safeSave, isDemo,
+  forceTutorial: params.get('tutorial') === '1', noTutorial: params.has('tree'),
+  tier: activeTier, player: () => player, hasPress: () => levelOf('r4') > 0 || levelOf('r11') > 0,
+  pit: PIT, elevator: new THREE.Vector3(-ROOM.x + 0.7, 0, 0), gate: { x: 0, z: -9 }, slotsUsed: () => bucketSlots(),
+  banner: (t, s) => banner(t, s), feed: (t, k) => pushMoneyFeed(t, k), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
+  modalOpen: () => isSaveModalOpen(), closeStats: () => closeStatsModal(),
+});
+
 function startDay(forcedEventId = null) {
   state.time = 0; state.nextDelivery = 0;
   state.dayClock = 0; state.clearSec = 0;
@@ -2224,6 +2235,7 @@ function startDay(forcedEventId = null) {
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
   for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap'));
+  goals.event('day-start');
 }
 startDay();
 
@@ -2495,6 +2507,7 @@ function renderStatsModal() {
     ['Bester Tag', '$' + (st.bestDay || 0).toLocaleString('de-DE')],
     ['Tage geschafft', (st.days || 0).toLocaleString('de-DE')],
     ['Gesamt verdient', '$' + Math.floor(progress.totalEarned || 0).toLocaleString('de-DE')],
+    ...goals.statRows(),
   ];
   const grid = $('stats-grid');
   grid.replaceChildren(...rows.map(([label, val]) => {
@@ -2569,6 +2582,7 @@ function applyImportedSaveState() {
   state.money = progress.money;
   state.day = progress.day;
   state.dayStartMoney = progress.money;
+  goals.event('import');
   state.bucket.length = 0;
   state.queue.length = 0; state.current = null; state.busy = 0;
   state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
@@ -2758,6 +2772,7 @@ function registerCombo(increment = true) {
     state.combo = 1;
   }
   state.comboTimer = 5.0;
+  goals.event('combo', state.combo);
 }
 
 function enqueueScrap(item, shredderIdx = 0) {
@@ -2824,6 +2839,7 @@ function awardPitScrap(item, originPos = null) {
   addEarned(payout);
   life.payout();
   recordScrap(item);
+  goals.event('scrap', { item, via: 'pit' });
   state.pitCount = (state.pitCount || 0) + 1;
   state.pitEarned = (state.pitEarned || 0) + payout;
   state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
@@ -2875,6 +2891,7 @@ function collectScrapObj(obj) {
   const w = scrapObjWeight(obj);
   if (bucketSlots() + w > stat('slots')) return false;
   state.bucket.push(makeBucketItem(obj));
+  goals.event('collect');
   scene.remove(obj);
   const idx = floorScrap.indexOf(obj);
   if (idx !== -1) floorScrap.splice(idx, 1);
@@ -2939,6 +2956,7 @@ const tmpNozzle = new THREE.Vector3();
 const tmpTargetPos = new THREE.Vector3();
 
 function tick(dt) {
+  goals.update();
   if (state.phase === 'tree') { updateVacuumAudio(false); return; }
   // Laufen
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -2974,6 +2992,7 @@ function tick(dt) {
         state.announceLeft <= 0 && floorScrap.length === 0 && flyingProjectiles.length === 0 && state.bucket.length === 0) {
       state.clearSec = state.dayClock;
       pushMoneyFeed(`⏱️ HALLE LEER: ${fmtClock(state.clearSec)}`, 'event');
+      goals.event('clear', state.clearSec);
     }
   }
   if (state.phase === 'day') {
@@ -3664,6 +3683,7 @@ function tick(dt) {
         addEarned(payout);
         life.payout();
         countScrap(item);
+        goals.event('scrap', { item, via: 'press' });
         const isBtc = !!(item && item.bitcoin);
         popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
         pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
@@ -3713,6 +3733,7 @@ function tick(dt) {
         }
         if (state.combo > 0 && stat('comboBonus') > 0) state.comboTimer = Math.max(state.comboTimer, 5.0);
         countScrap(item);
+        goals.event('scrap', { item, via: 'shred' });
         const g = makeProduct(itemProduct(item), { crit: isCrit, shiny: !!(item && item.shiny), bitcoin: !!(item && item.bitcoin) });
         g.position.set(sh.x, 0.62, sh.beltZ0 + 0.5);
         g.userData.value = val;
@@ -3871,6 +3892,7 @@ function settlePending() {
   let sum = 0;
   for (const item of [...state.queue, ...state.queue2, state.current, state.current2, ...state.pressQueue, state.pressCurrent, ...crane.carrying]) {
     if (item) recordScrap(item);
+    if (item) goals.event('scrap', { item, via: item === state.pressCurrent || state.pressQueue.includes(item) ? 'press' : 'shred' });
   }
   for (const item of state.queue) sum += vb(item);
   for (const item of state.queue2) sum += vb(item);
@@ -3891,6 +3913,7 @@ function openTree() {
   mouseDown = false;
   updateVacuumAudio(false);
   settlePending();
+  goals.event('day-end');
   const rate = stat('interestRate');
   if (rate > 0) {
     const interest = Math.round(state.money * rate);
@@ -4014,7 +4037,7 @@ window.__game = {
   use: useBucket,
   life,
   lookTarget,
-  pushMoneyFeed,
+  pushMoneyFeed, goals,
 };
 
 if (params.get('tree') === '1') {

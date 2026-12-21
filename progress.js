@@ -1,5 +1,6 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
 import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
+import { cleanGoals } from './goals-logic.js';
 
 const KEY = 'schrottwerk-save-v1';
 const AUDIO_KEY = 'schrottwerk_audio_v1';
@@ -17,6 +18,7 @@ export const progress = {
   stats: emptyStats(),    // Lebenszeit-Statistik (bleibt bei Werk-Stufe)
   ach: [],                // freigeschaltete Erfolge (IDs)
   blade: 1,               // Schärfe der Schneidwerkzeuge (1 = scharf, 0 = stumpf)
+  goals: cleanGoals(null), // Tagesaufträge, Zähler, Tutorial erledigt
 };
 
 function emptyStats() {
@@ -61,6 +63,7 @@ function buildSnapshot() {
     stats: cleanStats(progress.stats),
     ach: cleanAch(progress.ach),
     blade: cleanBlade(progress.blade),
+    goals: cleanGoals(progress.goals),
   };
 }
 
@@ -118,7 +121,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1) },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals) },
   };
 }
 
@@ -132,6 +135,7 @@ function applyState(state) {
   progress.stats = cleanStats(state.stats);
   progress.ach = cleanAch(state.ach);
   progress.blade = cleanBlade(state.blade ?? 1);
+  progress.goals = cleanGoals(state.goals);
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -349,6 +353,7 @@ export function doPrestige() {
   progress.tierEarned = 0;
   progress.levels = { k0: 1 };
   progress.blade = 1;
+  progress.goals.today = null;   // neue Werk-Stufe: neue Aufträge, Zähler bleiben
   progress.points = (progress.tier - 1) * startPts;
   syncOwned();
   save();
