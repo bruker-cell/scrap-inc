@@ -223,7 +223,7 @@ export function createLook(scene, { ROOM, GATE, EL, PIT, WINDOWS, rim }) {
   const walls = [
     { P: (u, v, d) => [RX + T - d, v, u], half: RZ, open: [] },
     { P: (u, v, d) => [-RX - T + d, v, u], half: RZ, open: [[-EL.w / 2, EL.w / 2, 0, EL.h]] },
-    { P: (u, v, d) => [u, v, RZ + T - d], half: RX, open: [] },
+    { P: (u, v, d) => [u, v, RZ + T - d], half: RX, open: [[-2, 2, 0, 3.4]] },   // Durchgang zu den Anbauten
     { P: (u, v, d) => [u, v, -RZ - T + d], half: RX, open: [
       [-GATE.w / 2, GATE.w / 2, 0, GATE.h],
       [-WINDOWS.x1, -WINDOWS.x0, WINDOWS.y0, WINDOWS.y1], [WINDOWS.x0, WINDOWS.x1, WINDOWS.y0, WINDOWS.y1],

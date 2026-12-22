@@ -26,15 +26,32 @@ export const CONFIG = {
   },
   scrap: {
     // weight = belegte Eimer-Plätze, value = Geld pro Teil, chance = Anteil an Lieferung
-    blech:      { weight: 1, value: 12, chance: 0.55, color: 0xb9c2cc, product: 'stahl' },
-    motor:      { weight: 2, value: 28, chance: 0.30, color: 0xd9531e, product: 'kupfer' },
-    elektronik: { weight: 1, value: 65, chance: 0.15, color: 0x2fa8d8, product: 'gold' },
+    // tier = ab dieser Werk-Stufe, label = Name (one/many), cut = optimale Schnittwerte (vc m/min, f mm/U)
+    // Chancen werden auf die freigeschalteten Arten normiert (Rechnung: tools/tests/scrap.test.mjs)
+    blech:      { weight: 1, value: 12, chance: 0.55, color: 0xb9c2cc, product: 'stahl',  tier: 1, label: { one: 'Dose', many: 'Dosen' }, cut: { vc: 160, f: 0.20 } },
+    motor:      { weight: 2, value: 28, chance: 0.30, color: 0xd9531e, product: 'kupfer', tier: 1, label: { one: 'Motor', many: 'Motoren' }, cut: { vc: 120, f: 0.16 } },
+    elektronik: { weight: 1, value: 65, chance: 0.15, color: 0x2fa8d8, product: 'gold',   tier: 1, label: { one: 'Platine', many: 'Platinen' }, cut: { vc: 90, f: 0.08 } },
+    reifen:     { weight: 1, value: 16, chance: 0.14, color: 0x3a404c, product: 'gummi',  tier: 1, label: { one: 'Reifen', many: 'Reifen' }, cut: { vc: 60, f: 0.40 } },
+    fass:       { weight: 2, value: 36, chance: 0.12, color: 0x1f7fdc, product: 'stahl',  tier: 1, label: { one: 'Fass', many: 'Fässer' }, cut: { vc: 140, f: 0.30 } },
+    kabel:      { weight: 1, value: 70, chance: 0.10, color: 0xd9772f, product: 'kupfer', tier: 2, label: { one: 'Kabelrolle', many: 'Kabelrollen' }, cut: { vc: 220, f: 0.24 } },
+    akku:       { weight: 2, value: 100, chance: 0.08, color: 0x2558c9, product: 'blei',  tier: 3, label: { one: 'Akku', many: 'Akkus' }, cut: { vc: 80, f: 0.12 } },
+    turbine:    { weight: 3, value: 300, chance: 0.03, color: 0xa9b4c6, product: 'titan', tier: 4, label: { one: 'Titan-Turbine', many: 'Titan-Turbinen' }, cut: { vc: 45, f: 0.10 } },
   },
   // Was aus dem Schredder kommt
   products: {
     stahl:  { shape: 'barren', color: 0xaeb7c2 },
     kupfer: { shape: 'barren', color: 0xc9733a },
     gold:   { shape: 'muenze', color: 0xffc83a },
+    gummi:  { shape: 'granulat', color: 0x4a5263 },   // Gummi-Granulat
+    blei:   { shape: 'barren', color: 0x5f7fb8 },     // Bleibarren
+    titan:  { shape: 'barren', color: 0xd9c8ff },     // Titanbarren
+  },
+  // Anbauten (Kabelhalle ab Werk-Stufe 2, Akku-Labor ab 3, Titan-Schmiede ab 4)
+  areas: {
+    bonus: 0.6,            // Spezialmaschine zahlt +60 % für 'ihren' Schrott
+    starTier: 5,           // ab hier bekommt pro Werk-Stufe ein Bereich einen Stern ...
+    starBonus: 0.15,       // ... und zahlt pro Stern noch einmal +15 %
+    stock: { kabel: 3, akku: 3, turbine: 2 },   // Teile, die jeden Tag im Bereichs-Lager liegen
   },
   // Optik
   graphics: {
