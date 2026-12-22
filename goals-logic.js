@@ -170,6 +170,7 @@ export function orderText(o, scrap) {
   const n = fmt(o.n);
   if (o.kind === 'type') {
     const label = scrap?.[o.type]?.label;
+    if (label?.many) return `${n} ${n === 1 ? label.one : label.many} abgeben`;
     return label ? `${n}× ${label} abgeben` : `${n} ${NAMES[o.type]?.[1] || o.type} abgeben`;
   }
   if (o.kind === 'total') return `${n} Teile abgeben`;

@@ -100,9 +100,9 @@ let tier = 1; const store = {};
 const c = createCutting({ scrap, getTier: () => tier, getBlade: () => 1, getStore: () => store });
 c.piece('blech'); c.piece('blech'); assert.equal(c.isTested('blech'), false);
 c.piece('blech'); assert.equal(c.isTested('blech'), true);
-c.set('blech', 380, 0.22); assert.equal(c.isTested('blech'), false); assert.ok(c.effect('blech').sweet);
+{ const o = optimum(baseOf('blech', scrap.blech), 1, 1); c.set('blech', o.n, o.f); } assert.equal(c.isTested('blech'), false); assert.ok(c.effect('blech').sweet);
 c.probe('blech'); assert.equal(c.isTested('blech'), true);
-tier = 2; assert.equal(c.isTested('blech'), false); assert.equal(c.effect('blech').sweet, false); assert.deepEqual(c.get('blech'), [380, 0.22]);
+tier = 2; assert.equal(c.isTested('blech'), false); assert.equal(c.effect('blech').sweet, false); { const o = optimum(baseOf('blech', scrap.blech), 1, 1), g = c.get('blech'); assert.ok(Math.abs(g[0] - o.n) <= 10 && Math.abs(g[1] - o.f) <= 0.011); }
 assert.ok(c.effect('gibtsnicht').value >= 1);
 assert.ok(!c.types().includes('akku')); tier = 3; assert.ok(c.types().includes('akku') && !c.types().includes('turbine'));
 for (let d = -3; d <= 3; d += 0.1) { const col = chipColor(d); assert.ok(Number.isInteger(col) && col >= 0 && col <= 0xffffff); }

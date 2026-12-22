@@ -3,10 +3,16 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=18`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=19`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
 - `life.js`: Lebendige Halle (Arbeiter-Roboter, Schrottplatz + Laster + Kräne draußen, Decken-Förderer, Lüfter, Schrottberge, Sonnenstrahlen); `life.update()` pro Frame, `life.payout()` bei Geld, `life.blocks()` für Kollision
+- `look.js`: Farbpaneele, Flammen-Grube, Anzeigetafel „SCHROTT HEUTE“ (`look.update`, `look.setTheme`); Statisches steckt in 1 Mesh. Modell `pit_scrap.glb` aus `tools/blender/build_look_pack.py`
+- `feel.js`: Sog-Trichter, Funken/Späne/Münzen (1 InstancedMesh), fliegende Geldzahlen (`feel.money`, `feel.fountain`). `#money` nie direkt beschreiben, sondern `feel.showMoney`. `sfx.js`: alle Klänge (synthetisch, mit Begrenzer)
+- `goals.js` + `goals-logic.js`: Tutorial und Tagesaufträge. Jeder neue Verarbeitungsweg braucht `goals.event('scrap', { item, via })`. Stellschrauben: `GOAL_TUNING`
+- `cutting.js` + `cutting-ui.js`: Drehzahl/Vorschub pro Material, Pult mit Taste F. Schlechteste Einstellung = Faktor 1,0 (keine Strafe, Pauls Vorgabe). Stellschraube: `CUT.bonus`
+- `areas.js` + `scrap.js`: neue Schrottarten und Anbauten hinter der Südwand (Kabelhalle Stufe 2, Akku-Labor 3, Titan-Schmiede 4). Modelle aus `tools/blender/build_variety_pack.py`, Werte in `CONFIG.scrap` (`tier`, `label`, `cut`) und `CONFIG.areas`
+- Tests: `for t in tools/tests/*.mjs; do node $t; done`
 - `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)
 - `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
 - `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
@@ -50,7 +56,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - **Sauberkeit:** Immer `.blend1`-Backups vor dem Commit löschen (`rm -f assets/models/*.blend1`).
 
 ## 4. Performance-, Rendering- & Code-Regeln
-- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **147** inkl. lebendiger Halle).
+- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **135**).
   - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
   - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
   - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.
@@ -64,7 +70,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 ## 5. Vibecoding-, Test- & Git-Regeln
 - **Fehlerliste zuerst:** Falls vorhanden, `../obsidian-second-brain/KI-Programmierung Fehlerliste.md` vor jeder Änderung lesen und keinen dort dokumentierten Fehler wiederholen.
 - **Starten und Anschauen:** Eine Syntaxprüfung reicht nicht! Vor jeder Fertigmeldung:
-  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js && node --check life.js`
+  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js && node --check life.js` (genauso `look feel sfx goals goals-logic cutting cutting-ui areas scrap`), dazu die Tests in `tools/tests/`
   2. Lokalen Server starten (`python3 -m http.server`) und im echten Browser (z. B. Playwright Chromium) bei **`1280×720`** und **`390×844`** auf `/`, `/?demo=1`, `/?tree=1`, `/?demo=1&tier=2` testen.
   3. Prüfen: **0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler**, `renderer.info.render.calls < 150`, Screenshots visuell ansehen.
 - **Git-Workflow:** Kurze deutsche Commit-Nachrichten direkt auf `main` pushen (bei HTTP/2-Push-Fehler: `git -c http.version=HTTP/1.1 push origin main`).

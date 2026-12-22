@@ -819,12 +819,12 @@ craneTrolley.add(craneProcClaw);
 craneProcMeshes.push(craneProcClaw);
 
 const crane = {
-  x: 0,
+  x: 5.2,             // neben der Anzeigetafel parken
   z: -6,
   clawY: CRANE_REST_CLAW_Y,
   mode: 'idle',        // idle | lowering | grabbing | lifting | carrying | dropping
   timer: 0,
-  targetX: 0,
+  targetX: 5.2,
   targetZ: -6,
   targetObj: null,
   dropTarget: null,    // { kind: 'shredder', index } | { kind: 'press' }
@@ -858,9 +858,9 @@ function resetCrane() {
   crane.timer = 0;
   crane.grabbed = false;
   crane.dropped = false;
-  crane.x = 0;
+  crane.x = 5.2;
   crane.z = -6;
-  crane.targetX = 0;
+  crane.targetX = 5.2;
   crane.targetZ = -6;
   crane.clawY = CRANE_REST_CLAW_Y;
   crane.trolley.position.x = crane.x;
