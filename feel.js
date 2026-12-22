@@ -311,14 +311,14 @@ export function createFeel({ scene, camera, PIT }) {
     }
   }
   /** Münzen und Funken schießen aus dem Schacht. */
-  function fountain(x, z, amount, kind, mat) {
+  function fountain(x, z, amount, kind, mat, y = -0.35) {
     const coins = kind === 'bitcoin' ? 14 : clamp(3 + Math.round(Math.sqrt(amount) * 0.42), 4, kind === 'crit' ? 12 : 9);
     const up = kind === 'normal' ? 7.6 : 9;
     for (let k = 0; k < coins; k++) {
       const a = Math.random() * 6.283, s = rand(0.3, 1.9), w = kind === 'bitcoin' ? rand(0.24, 0.34) : rand(0.16, 0.24);
-      emit(COIN, x + rand(-0.3, 0.3), -0.35, z + rand(-0.3, 0.3), Math.cos(a) * s, up * rand(0.72, 1.12), Math.sin(a) * s, rand(1.3, 1.8), w, w * 0.17, pick(COIN_COLORS), 0.42);
+      emit(COIN, x + rand(-0.3, 0.3), y, z + rand(-0.3, 0.3), Math.cos(a) * s, up * rand(0.72, 1.12), Math.sin(a) * s, rand(1.3, 1.8), w, w * 0.17, pick(COIN_COLORS), 0.42);
     }
-    sparkJet(x, -0.3, z, kind === 'normal' ? 9 : 16, kind === 'normal' ? mat : 'gold', up * 0.85, 2.4);
+    sparkJet(x, y + 0.05, z, kind === 'normal' ? 9 : 16, kind === 'normal' ? mat : 'gold', up * 0.85, 2.4);
   }
 
   // ---------- Fliegende Geldzahlen ----------
