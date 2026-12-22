@@ -1,5 +1,6 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
 import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
+import { cleanCut } from './cutting.js';
 
 const KEY = 'schrottwerk-save-v1';
 const AUDIO_KEY = 'schrottwerk_audio_v1';
@@ -17,6 +18,7 @@ export const progress = {
   stats: emptyStats(),    // Lebenszeit-Statistik (bleibt bei Werk-Stufe)
   ach: [],                // freigeschaltete Erfolge (IDs)
   blade: 1,               // Schärfe der Schneidwerkzeuge (1 = scharf, 0 = stumpf)
+  cut: {},                // Schnittwerte pro Material: { blech: [n, f] } (bleibt bei Werk-Stufe)
 };
 
 function emptyStats() {
@@ -61,6 +63,7 @@ function buildSnapshot() {
     stats: cleanStats(progress.stats),
     ach: cleanAch(progress.ach),
     blade: cleanBlade(progress.blade),
+    cut: cleanCut(progress.cut, Object.keys(CONFIG.scrap)),
   };
 }
 
@@ -118,7 +121,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1) },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), cut: cleanCut(d.cut, Object.keys(CONFIG.scrap)) },
   };
 }
 
@@ -132,6 +135,7 @@ function applyState(state) {
   progress.stats = cleanStats(state.stats);
   progress.ach = cleanAch(state.ach);
   progress.blade = cleanBlade(state.blade ?? 1);
+  progress.cut = cleanCut(state.cut, Object.keys(CONFIG.scrap));
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -149,6 +153,16 @@ export function load() {
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(buildSnapshot()));
+  } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
+}
+
+/** Speichert nur die Schnittwerte in den vorhandenen Spielstand (mitten am Tag, ohne Geld und Tag anzufassen). */
+export function saveCut() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    const d = raw ? JSON.parse(raw) : { ...buildSnapshot(), money: 0, totalEarned: 0, tierEarned: 0 };
+    d.cut = cleanCut(progress.cut, Object.keys(CONFIG.scrap));
+    localStorage.setItem(KEY, JSON.stringify(d));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
 }
 

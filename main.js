@@ -10,7 +10,7 @@ import { CONFIG, ACHIEVEMENTS } from './config.js';
 import {
   progress, load, save, stat, levelOf,
   exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
-  recordScrap, recordDay, checkAchievements, achievementState, anyBuyable, sharpenCost,
+  recordScrap, recordDay, checkAchievements, achievementState, anyBuyable, sharpenCost, saveCut,
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
@@ -21,6 +21,8 @@ import {
   applyInstanceHue, batchSigns, floorPaintTexture, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
 import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
+import { createCutting } from './cutting.js';
+import { createCutUi, CUT_DESK } from './cutting-ui.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -2141,9 +2143,13 @@ function bladeValueMult() {
   const minV = CONFIG.wear?.minValue ?? 0.5;
   return minV + (1 - minV) * bladeLevel();
 }
-function wearBlade() {
+// Schnittwerte (Drehzahl/Vorschub, cutting.js): Faktoren pro Material, nie schlechter als 1,0
+const cutting = createCutting({ scrap: CONFIG.scrap, getTier: activeTier, getBlade: bladeLevel, getStore: () => progress.cut });
+const cutFx = (item) => cutting.effect(itemType(item));
+function wearBlade(item) {
   const before = bladeLevel();
-  progress.blade = Math.max(0, before - (CONFIG.wear?.perPiece ?? 0.005));
+  progress.blade = Math.max(0, before - (CONFIG.wear?.perPiece ?? 0.005) * cutFx(item).wear);
+  cutUi.piece(itemType(item));
   const warnAt = CONFIG.wear?.warnAt ?? 0.35;
   if (before >= warnAt && progress.blade < warnAt) {
     pushMoneyFeed('🔧 MESSER STUMPF: im Skilltree nachschleifen', 'event');
@@ -2469,7 +2475,8 @@ function isSaveModalOpen() {
   // gilt für beide Inline-Fenster (Save und Erfolge): Spiel pausiert, Tasten gehen ins Fenster
   const modal = $('save-modal');
   const stats = $('stats-modal');
-  return Boolean((modal && !modal.hidden) || (stats && !stats.hidden));
+  const cut = $('cut-modal');
+  return Boolean((modal && !modal.hidden) || (stats && !stats.hidden) || (cut && !cut.hidden));
 }
 
 // ---------- Erfolge & Statistik ----------
@@ -2651,6 +2658,23 @@ $('save-import')?.addEventListener('click', (e) => {
   setSaveStatus(`✓ Geladen: Tag ${res.state.day}, $${res.state.money.toLocaleString('de-DE')}, ${res.state.points} Pkt (Stufe ${res.state.tier}).`, 'ok');
 });
 
+// ---------- Schnittwerte-Pult (Taste F) ----------
+const cutUi = createCutUi(scene, {
+  cutting, rim: RIM_OPTS, blip, feed: pushMoneyFeed, blade: bladeLevel,
+  canOpen: () => (state.phase === 'day' || state.phase === 'evening') && $('overlay').style.display === 'none' && !isSaveModalOpen() && cutUi.near(player),
+  onOpen() {
+    mouseDown = false;
+    updateVacuumAudio(false);
+    for (const k in keys) keys[k] = false;
+    document.exitPointerLock?.();
+  },
+  onClose() {
+    if (!isDemo) saveCut();
+    try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
+    setTimeout(() => { if (!document.pointerLockElement && (state.phase === 'day' || state.phase === 'evening') && !isSaveModalOpen()) $('overlay').style.display = 'flex'; }, 600);
+  },
+});
+
 // ---------- Eingabe ----------
 const keys = {};
 const player = { x: 0, z: 10, yaw: 0, pitch: 0 };
@@ -2798,8 +2822,8 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
 
 function awardPitScrap(item, originPos = null) {
   if (!item) return;
-  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult());
-  wearBlade();
+  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult() * cutFx(item).value);
+  wearBlade(item);
   let isCrit = false;
   if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
     payout *= 2;
@@ -2911,6 +2935,7 @@ function useBucket() {
 
 // ---------- Update ----------
 const BEAMS = [
+  CUT_DESK.collider,
   ...propColliders,
   ...HEAP_COLLIDERS,
   { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 },
@@ -3687,25 +3712,25 @@ function tick(dt) {
     if (!state[slot.cKey]) {
       if (ownQ.length) {
         state[slot.cKey] = ownQ.shift();
-        state[slot.bKey] = pieceTime;
+        state[slot.bKey] = pieceTime / cutFx(state[slot.cKey]).speed;
         playShredSound();
       } else if (activeShredders >= 2 && otherQ.length) {
         state[slot.cKey] = otherQ.shift();
-        state[slot.bKey] = pieceTime;
+        state[slot.bKey] = pieceTime / cutFx(state[slot.cKey]).speed;
         playShredSound();
       }
     }
     if (state[slot.cKey]) {
       state[slot.bKey] -= dt;
-      sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015;
+      sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015 * cutFx(state[slot.cKey]).shake;
       sh.statusLight.material.emissive.setHex(0xff3300);
       sh.machineGlow.intensity = 14 + Math.sin(performance.now() * 0.03 + si) * 4;
       if (Math.random() < 0.7) sparks.burst(sh.x, sh.h + 0.6, sh.z, 1, 2.4, 0.55, 0xffb347);
       sh.rollers[0].rotation.x += dt * 6; sh.rollers[1].rotation.x -= dt * 6;
       if (state[slot.bKey] <= 0) {
         const item = state[slot.cKey];
-        let val = Math.round(itemBaseValue(item) * stat('valueMult') * bladeValueMult());
-        wearBlade();
+        let val = Math.round(itemBaseValue(item) * stat('valueMult') * bladeValueMult() * cutFx(item).value);
+        wearBlade(item);
         let isCrit = false;
         if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
           val *= 2;
@@ -3858,6 +3883,7 @@ function tick(dt) {
   if (tg && tg.kind !== 'scrap' && tg.kind !== 'press') {
     $('hint').textContent += ` · Messer ${Math.round(bladeLevel() * 100)} %`;
   }
+  cutUi.update(player, $('hint'));
 }
 
 // ---------- Skilltree und nächster Tag ----------
@@ -3867,7 +3893,7 @@ function settlePending() {
   const valMult = stat('valueMult') || 1;
   const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
   const v = (item) => Math.round(itemBaseValue(item) * valMult);
-  const vb = (item) => Math.round(v(item) * bladeValueMult()); // Schredder-Teile: Messer-Zustand zählt
+  const vb = (item) => Math.round(v(item) * bladeValueMult() * cutFx(item).value); // Schredder-Teile: Messer-Zustand zählt
   let sum = 0;
   for (const item of [...state.queue, ...state.queue2, state.current, state.current2, ...state.pressQueue, state.pressCurrent, ...crane.carrying]) {
     if (item) recordScrap(item);
@@ -4015,6 +4041,7 @@ window.__game = {
   life,
   lookTarget,
   pushMoneyFeed,
+  cutting, cutUi,
 };
 
 if (params.get('tree') === '1') {
