@@ -10,16 +10,24 @@ import { CONFIG, ACHIEVEMENTS } from './config.js';
 import {
   progress, load, save, stat, levelOf,
   exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
-  recordScrap, recordDay, checkAchievements, achievementState,
+  recordScrap, recordDay, checkAchievements, achievementState, anyBuyable, sharpenCost, saveCut,
 } from './progress.js';
 import { showTree, hideTree } from './tree.js';
 import {
-  setupLook, concreteTexture, concreteNormalTexture, concreteRoughnessTexture,
-  panelTexture, panelNormalTexture, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
+  setupLook, floorMaterial, updateInteriorEnv, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
   buildCraneRails, applyTierTheme,
-  VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
+  applyInstanceHue, batchSigns, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
+import { createLook, expandInstances, mergeLamps, punchColors, rollDoorTexture } from './look.js';
+import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
+import { createAreas, EXTRA_SCRAP_SPECS, extraScrapMesh, onExtraScrap } from './areas.js';
+import { rollScrapType, scrapUnlocked } from './scrap.js';
+import { createFeel, feelMaterial } from './feel.js';
+import { createSfx } from './sfx.js';
+import { createGoals } from './goals.js';
+import { createCutting } from './cutting.js';
+import { createCutUi, CUT_DESK } from './cutting-ui.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -150,6 +158,7 @@ function loadHeroModel(url, onLoaded) {
               }
             }
           });
+          if (!url.includes('vacuum')) punchColors(gltf.scene);
           onLoaded(gltf);
         } catch (err) {
           /* Fallback auf prozedurales Modell bleibt erhalten */
@@ -198,7 +207,7 @@ const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerH
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-scene.add(new THREE.HemisphereLight(0xfff3de, 0x5c4636, 1.18));
+scene.add(new THREE.HemisphereLight(0xfff3de, 0xb3a493, 1.05));
 const sun = new THREE.DirectionalLight(0xffe0b0, 1.75);
 sun.position.set(6, 14, 8);
 sun.castShadow = true;
@@ -229,9 +238,12 @@ try {
   composer = null;
   bloomPass = null;
 }
+let areas = null;   // Anbauten (areas.js), entstehen nach der Halle
 function renderFrame() {
+  areas?.beginCull(camera);
   if (composer) composer.render();
   else renderer.render(scene, camera);
+  areas?.endCull();
 }
 
 const staticHallGroup = new THREE.Group();
@@ -253,37 +265,11 @@ function getPlainBoxMat(color, metal, emissive) {
   return mat;
 }
 
-const PANEL = panelTexture();
-const PANEL_NORMAL = panelNormalTexture();
-const PANEL_NORMAL_SCALE = new THREE.Vector2(0.65, 0.65);
-function panelMap(w, h, d) {                    // Paneel-Textur passend zur Wandgröße kacheln
-  const t = PANEL.clone();
-  t.needsUpdate = true;
-  t.repeat.set((w < d ? d : w) / 3, h / 3);
-  return t;
-}
-function panelNormalMap(w, h, d) {
-  const t = PANEL_NORMAL.clone();
-  t.needsUpdate = true;
-  t.repeat.set((w < d ? d : w) / 3, h / 3);
-  return t;
-}
 function box(w, h, d, color, x, y, z, opts = {}) {
-  const panel = opts.panel ?? (color === 0xf27d1a || color === 0x219653);   // Wandfarben bekommen Paneele
   const metal = opts.metal ?? 0.05;
   const emissive = opts.emissive ?? 0x000000;
   let mat;
-  if (panel) {
-    mat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.78,
-      metalness: metal,
-      emissive,
-      map: panelMap(w, h, d),
-      normalMap: panelNormalMap(w, h, d),
-      normalScale: PANEL_NORMAL_SCALE,
-    });
-  } else if (opts.uniqueMat) {
+  if (opts.uniqueMat) {
     mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: metal, emissive });
   } else {
     mat = getPlainBoxMat(color, metal, emissive);
@@ -293,7 +279,7 @@ function box(w, h, d, color, x, y, z, opts = {}) {
   m.castShadow = opts.noShadow ? false : true;
   m.receiveShadow = true;
   if (opts.dynamic) m.userData.dynamic = true;
-  (opts.parent || (panel || opts.dynamic ? scene : staticHallGroup)).add(m);
+  (opts.parent || (opts.dynamic ? scene : staticHallGroup)).add(m);
   return m;
 }
 
@@ -331,18 +317,11 @@ const PIT = {
   standZ: 0.82,
 };
 
+const look = createLook(scene, { ROOM, GATE, EL, PIT, WINDOWS, rim: RIM_OPTS });
 const upperWallMats = [];
 const lowerWallMats = [];
 (function buildRoom() {
-  // Boden: Beton mit Flecken + PBR Normal- & Roughness-Map + echtem Achteck-Loch für den Abgabe-Schacht (1 Draw Call)
-  const tex = concreteTexture();
-  tex.repeat.set(ROOM.x / 2, ROOM.z / 2);
-  const floorNormal = concreteNormalTexture().clone();
-  floorNormal.needsUpdate = true;
-  floorNormal.repeat.set(ROOM.x / 2, ROOM.z / 2);
-  const floorRough = concreteRoughnessTexture().clone();
-  floorRough.needsUpdate = true;
-  floorRough.repeat.set(ROOM.x / 2, ROOM.z / 2);
+  // Boden: glänzende Creme-Fliesen + echtes Achteck-Loch für den Abgabe-Schacht (1 Draw Call)
   const floorShape = new THREE.Shape();
   floorShape.moveTo(-ROOM.x, -ROOM.z);
   floorShape.lineTo(ROOM.x, -ROOM.z);
@@ -367,43 +346,15 @@ const lowerWallMats = [];
   for (let i = 0; i < floorUv.count; i++) {
     floorUv.setXY(i, (floorUv.getX(i) + ROOM.x) / (ROOM.x * 2), (floorUv.getY(i) + ROOM.z) / (ROOM.z * 2));
   }
-  const floor = new THREE.Mesh(
-    floorGeo,
-    new THREE.MeshStandardMaterial({
-      map: tex,
-      normalMap: floorNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughnessMap: floorRough,
-      roughness: 1.0,
-    })
-  );
+  const floor = new THREE.Mesh(floorGeo, floorMaterial(ROOM));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
-
   const ORANGE = 0xf27d1a, GREEN = 0x219653;
-  const upperWallMat = new THREE.MeshStandardMaterial({
-    color: ORANGE, roughness: 0.78, metalness: 0.05,
-    map: PANEL, normalMap: PANEL_NORMAL, normalScale: PANEL_NORMAL_SCALE,
-  });
-  const lowerWallMat = new THREE.MeshStandardMaterial({
-    color: GREEN, roughness: 0.78, metalness: 0.05,
-    map: PANEL, normalMap: PANEL_NORMAL, normalScale: PANEL_NORMAL_SCALE,
-  });
-  upperWallMats.push(upperWallMat);
-  lowerWallMats.push(lowerWallMat);
+  // Wandkörper liegen 7 cm hinter der Raumgrenze, davor sitzen die Farbpaneele aus look.js
   const wallBox = (w, h, d, color, x, y, z) => {
-    const geo = new THREE.BoxGeometry(w, h, d);
-    const uv = geo.attributes.uv;
-    const rx = (w < d ? d : w) / 3;
-    const ry = h / 3;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rx, uv.getY(i) * ry);
-    const m = new THREE.Mesh(geo, color === ORANGE ? upperWallMat : lowerWallMat);
-    m.position.set(x, y, z);
-    m.castShadow = false;
-    m.receiveShadow = true;
-    staticHallGroup.add(m);
-    return m;
+    const sx = Math.abs(x) > ROOM.x ? Math.sign(x) * 0.07 : 0, sz = Math.abs(z) > ROOM.z ? Math.sign(z) * 0.07 : 0;
+    return box(w, h, d, 0x4a3d38, x + sx, y, z + sz, { noShadow: true });
   };
   // Seitenwände: unten grün, oben orange
   for (const sx of [1]) {
@@ -419,34 +370,32 @@ const lowerWallMats = [];
   }
   wallBox(0.6, ROOM.h - EL.h, EL.w, ORANGE, -(ROOM.x + 0.3), EL.h + (ROOM.h - EL.h) / 2, 0);
   // Rückwand (Süd)
-  wallBox(ROOM.x * 2 + 1.2, 2, 0.6, GREEN, 0, 1, ROOM.z + 0.3);
-  wallBox(ROOM.x * 2 + 1.2, ROOM.h - 2, 0.6, ORANGE, 0, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3);
+  for (const sx of [-1, 1]) {                 // Öffnung 4 x 3,4 m zum Anbau
+    wallBox(10.6, 2, 0.6, GREEN, sx * 7.3, 1, ROOM.z + 0.3, true);
+    wallBox(10.6, ROOM.h - 2, 0.6, ORANGE, sx * 7.3, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3, true);
+  }
+  wallBox(4, ROOM.h - 3.4, 0.6, ORANGE, 0, 3.4 + (ROOM.h - 3.4) / 2, ROOM.z + 0.3, true);
   // Nordwand mit Toröffnung
   const sideW = (ROOM.x * 2 - GATE.w) / 2;
   for (const sx of [-1, 1]) {
     const cx = sx * (GATE.w / 2 + sideW / 2);
     wallBox(sideW + 0.6, 2, 0.6, GREEN, cx, 1, -ROOM.z - 0.3);
-    wallBox(sideW + 0.6, ROOM.h - 2, 0.6, ORANGE, cx, 2 + (ROOM.h - 2) / 2, -ROOM.z - 0.3);
+    // Oberteil als Rahmen um das Fenster zum Schrottplatz
+    const { x0, x1, y0, y1 } = WINDOWS;
+    const outer = ROOM.x + 0.6, inner = GATE.w / 2;
+    wallBox(outer - inner, y0 - 2, 0.6, ORANGE, sx * (inner + outer) / 2, (2 + y0) / 2, -ROOM.z - 0.3, true);
+    wallBox(outer - inner, ROOM.h - y1, 0.6, ORANGE, sx * (inner + outer) / 2, (y1 + ROOM.h) / 2, -ROOM.z - 0.3, true);
+    wallBox(x0 - inner, y1 - y0, 0.6, ORANGE, sx * (inner + x0) / 2, (y0 + y1) / 2, -ROOM.z - 0.3, true);
+    wallBox(outer - x1, y1 - y0, 0.6, ORANGE, sx * (x1 + outer) / 2, (y0 + y1) / 2, -ROOM.z - 0.3, true);
   }
   wallBox(GATE.w, ROOM.h - GATE.h, 0.6, ORANGE, 0, GATE.h + (ROOM.h - GATE.h) / 2, -ROOM.z - 0.3);
-  // Warnstreifen am Tor
-  const hz = hazardTexture();
-  hz.repeat.set(1, 4);
-  const gateHzMat = new THREE.MeshStandardMaterial({ map: hz });
-  for (const sx of [-1, 1]) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.4, GATE.h, 0.7), gateHzMat);
-    m.position.set(sx * (GATE.w / 2 + 0.2), GATE.h / 2, -ROOM.z - 0.3);
-    staticHallGroup.add(m);
-  }
-  // Decke und Lichtbänder
-  const ceil = box(ROOM.x * 2 + 1.2, 0.4, ROOM.z * 2 + 1.2, 0x666d78, 0, ROOM.h + 0.2, 0, { noShadow: true });
+  // Lichtbänder (die helle Decke steckt in look.js)
   for (let z = -10; z <= 10; z += 10) box(ROOM.x * 2 - 4, 0.1, 0.8, 0xffffff, 0, ROOM.h - 0.05, z, { emissive: 0xffffff, noShadow: true });
 })();
 
 // Tor-Rolltor
-const doorTex = hazardTexture();
-doorTex.repeat.set(3, 3);
-const door = new THREE.Mesh(new THREE.BoxGeometry(GATE.w, GATE.h, 0.25), new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.6, metalness: 0.3 }));
+const doorTex = rollDoorTexture();
+const door = new THREE.Mesh(new THREE.BoxGeometry(GATE.w, GATE.h, 0.25), new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.5, metalness: 0.05 }));
 door.position.set(0, GATE.h / 2, -ROOM.z + 0.2);
 door.castShadow = true;
 scene.add(door);
@@ -470,9 +419,9 @@ let elevLamp;
   const light = new THREE.PointLight(0xffe0b0, 12, 9);
   light.position.set(X0 - 1.6, EL.h - 0.5, 0);
   scene.add(light);
-  const hz = hazardTexture(); hz.repeat.set(1, 2);
   for (const sz of [-1, 1]) {
-    const d = new THREE.Mesh(new THREE.BoxGeometry(0.12, EL.h, EL.w / 2), new THREE.MeshStandardMaterial({ map: hz, roughness: 0.5, metalness: 0.3 }));
+    const hz = rollDoorTexture(sz > 0);
+    const d = new THREE.Mesh(new THREE.BoxGeometry(0.12, EL.h, EL.w / 2), new THREE.MeshStandardMaterial({ map: hz, roughness: 0.5, metalness: 0.05 }));
     d.position.set(-ROOM.x - 0.1, EL.h / 2, sz * EL.w / 4);
     d.userData.sz = sz;
     scene.add(d);
@@ -483,8 +432,12 @@ let elevLamp;
 
 // Deko, Lichtschacht, Staub, Partikel
 const propColliders = buildProps(scene, { ROOM, GATE, EL, PIT });
+batchSigns(scene);
 function syncTierTheme() {
-  applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+  const theme = applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+  look.setTheme(theme);
+  updateInteriorEnv(renderer, ROOM, theme);
+  areas?.sync(activeTier());
 }
 syncTierTheme();
 
@@ -644,7 +597,6 @@ function loadCc0Gltf(name, onOk) {
   loadCc0Gltf('skip_scrap', (gltf) => {
     if (makeInstancedFromGltf(gltf, skips)) {
       for (const sk of skips) {
-        addContactShadow(scene, sk.x, sk.z, 1.85, 2.55, 0.42);
         cc0Colliders.push({ x0: sk.x - 0.65, x1: sk.x + 0.65, z0: sk.z - 1.05, z1: sk.z + 1.05 });
       }
     }
@@ -667,8 +619,6 @@ function loadCc0Gltf(name, onOk) {
   ];
   loadCc0Gltf('control_terminal', (gltf) => {
     if (makeInstancedFromGltf(gltf, terminals, { castShadow: false })) {
-      addContactShadow(scene, -8.0, -13.9, 2.1, 1.7, 0.38);
-      addContactShadow(scene, -10.85, 4.3, 1.7, 2.1, 0.38);
       cc0Colliders.push({ x0: -8.9, x1: -7.1, z0: -14.6, z1: -13.2 });
       cc0Colliders.push({ x0: -11.55, x1: -10.15, z0: 3.4, z1: 5.2 });
     }
@@ -688,7 +638,6 @@ function loadCc0Gltf(name, onOk) {
     obj.position.set(5.8, 0, 13.3);
     obj.rotation.y = Math.PI / 2;
     scene.add(obj);
-    addContactShadow(scene, 5.8, 13.3, 5.7, 2.9, 0.48);
     cc0Colliders.push({ x0: 3.2, x1: 8.4, z0: 12.1, z1: 14.6 });
   });
   loadCc0Gltf('container_green', (gltf) => {
@@ -704,7 +653,6 @@ function loadCc0Gltf(name, onOk) {
     obj.position.set(-5.6, 0, 13.3);
     obj.rotation.y = Math.PI / 2;
     scene.add(obj);
-    addContactShadow(scene, -5.6, 13.3, 5.7, 2.9, 0.48);
     cc0Colliders.push({ x0: -8.2, x1: -3.0, z0: 12.1, z1: 14.6 });
   });
 
@@ -729,13 +677,19 @@ function loadCc0Gltf(name, onOk) {
       arm.userData.baseYaw = sp.ry;
       arm.userData.phase = sp.phase;
       scene.add(arm);
-      addContactShadow(scene, sp.x, sp.z, 1.55, 1.55, 0.42);
       cc0Props.robotArms.push(arm);
       cc0Colliders.push({ x0: sp.x - 0.58, x1: sp.x + 0.58, z0: sp.z - 0.58, z1: sp.z + 0.58 });
     }
   });
 
-  // Statische Kontakt-Schatten & Boden-Pfeile aus buildProps bündeln
+  // Statische Kontakt-Schatten (Deko, Container, Schrottberge) & Boden-Pfeile bündeln
+  addContactShadow(scene, -8.0, -13.9, 2.1, 1.7, 0.38);
+  addContactShadow(scene, -10.85, 4.3, 1.7, 2.1, 0.38);
+  addContactShadow(scene, 5.8, 13.3, 5.7, 2.9, 0.48);
+  addContactShadow(scene, -5.6, 13.3, 5.7, 2.9, 0.48);
+  for (const sk of skips) addContactShadow(scene, sk.x, sk.z, 1.85, 2.55, 0.42);
+  for (const sp of armSpots) addContactShadow(scene, sp.x, sp.z, 1.55, 1.55, 0.42);
+  addHeapShadows(scene);
   const propShadowGroup = new THREE.Group();
   propShadowGroup.name = 'mergedPropShadows';
   const toMove = [];
@@ -791,6 +745,8 @@ function loadCc0Gltf(name, onOk) {
       pts.name = 'batchedArchHalos';
       archGroup.add(pts);
     }
+    archGroup.traverse((ch) => { if (ch.isMesh && ch.material.side === THREE.DoubleSide) ch.userData.noMerge = true; });   // Lampenschirme: innen sichtbar
+    mergeFlatColorStaticGroup(archGroup, { namePrefix: 'mergedArchCol', castShadow: false });
     syncTierTheme();
   }
 })();
@@ -815,7 +771,13 @@ craneTrolley.position.set(0, craneTrolleyY, 0);
 craneRails.bridge.position.z = -6;
 craneRails.bridge.add(craneTrolley);
 mergeStaticGroupByMaterial(craneRails.bridge, { splitByShadow: true, namePrefix: 'mergedCraneBridge' });
+expandInstances(craneRails.bridge);
 mergeFlatColorStaticGroup(craneRails.bridge, { namePrefix: 'mergedCraneBridgeCol', castShadow: false });
+
+craneRails.bridge.userData.dynamic = true;
+expandInstances(craneRails.root);
+mergeStaticGroupByMaterial(craneRails.root, { namePrefix: 'mergedCraneRails' });
+mergeFlatColorStaticGroup(craneRails.root, { namePrefix: 'mergedCraneRailsCol', castShadow: false });
 
 const craneProcMeshes = [];
 const craneProcBody = new THREE.Mesh(
@@ -857,12 +819,12 @@ craneTrolley.add(craneProcClaw);
 craneProcMeshes.push(craneProcClaw);
 
 const crane = {
-  x: 0,
+  x: 5.2,             // neben der Anzeigetafel parken
   z: -6,
   clawY: CRANE_REST_CLAW_Y,
   mode: 'idle',        // idle | lowering | grabbing | lifting | carrying | dropping
   timer: 0,
-  targetX: 0,
+  targetX: 5.2,
   targetZ: -6,
   targetObj: null,
   dropTarget: null,    // { kind: 'shredder', index } | { kind: 'press' }
@@ -896,9 +858,9 @@ function resetCrane() {
   crane.timer = 0;
   crane.grabbed = false;
   crane.dropped = false;
-  crane.x = 0;
+  crane.x = 5.2;
   crane.z = -6;
-  crane.targetX = 0;
+  crane.targetX = 5.2;
   crane.targetZ = -6;
   crane.clawY = CRANE_REST_CLAW_Y;
   crane.trolley.position.x = crane.x;
@@ -937,66 +899,36 @@ loadHeroModel('./assets/models/crane_claw.glb', (gltf) => {
 });
 
 const shaft = createLightShaft(scene, { ROOM, GATE });
+const life = createLife(scene, { ROOM, GATE, rim: RIM_OPTS });
 const updateDust = createDust(scene, { ROOM });
 const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
 const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
 const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
+areas = createAreas(scene, { rim: RIM_OPTS, sparks });
+areas.sync(activeTier());
+const feel = createFeel({ scene, camera, PIT });
+setTimeout(() => feel.prewarm(renderer, composer?.renderTarget1 || null), 1500);
 
-// Draußen: Schrotthalde als Kulisse (1 InstancedMesh statt 160 Draw-Calls)
+// Draußen: Sonne (Schrottplatz, Kräne und Laster kommen aus life.js)
 (function buildOutside() {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.02, -ROOM.z - 60);
-  ground.receiveShadow = true;
-  scene.add(ground);
-  const colors = [0xe8791d, 0x2fa8d8, 0xb9c2cc, 0xd9531e, 0xf5c518, 0x3fd17a, 0x8a8f98];
-  const pileCount = 160;
-  const piles = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.05 }),
-    pileCount
-  );
-  piles.castShadow = false;
-  piles.receiveShadow = true;
-  const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
-  for (let i = 0; i < pileCount; i++) {
-    const s = rand(0.6, 2.2);
-    dummy.position.set(rand(-40, 40), s * 0.4, -ROOM.z - rand(4, 50));
-    dummy.rotation.set(0, rand(0, 3), 0);
-    dummy.scale.set(s, s * rand(0.5, 1.2), s * rand(0.6, 1.4));
-    dummy.updateMatrix();
-    piles.setMatrixAt(i, dummy.matrix);
-    col.setHex(colors[(Math.random() * colors.length) | 0]);
-    piles.setColorAt(i, col);
-  }
-  piles.instanceMatrix.needsUpdate = true;
-  if (piles.instanceColor) piles.instanceColor.needsUpdate = true;
-  scene.add(piles);
-  // Kran als Silhouette
-  box(0.8, 22, 0.8, 0x2b2b2b, -18, 11, -ROOM.z - 25, { noShadow: true });
-  box(22, 0.6, 0.6, 0x2b2b2b, -9, 22, -ROOM.z - 25, { noShadow: true });
   // Größere warme Sonnenuntergangs-Sonne mit weichem Glow-Ring dahinter
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = glowCanvas.height = 128;
   const gg = glowCanvas.getContext('2d');
-  const grad = gg.createRadialGradient(64, 64, 14, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(255, 220, 120, 0.9)');
-  grad.addColorStop(0.45, 'rgba(255, 145, 45, 0.45)');
-  grad.addColorStop(1, 'rgba(255, 100, 20, 0)');
+  const grad = gg.createRadialGradient(64, 64, 29, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255, 222, 130, 1)');
+  grad.addColorStop(0.04, 'rgba(255, 196, 96, 0.75)');
+  grad.addColorStop(0.4, 'rgba(255, 170, 70, 0.3)');
+  grad.addColorStop(1, 'rgba(255, 140, 50, 0)');
   gg.fillStyle = grad;
   gg.fillRect(0, 0, 128, 128);
-  const glowTex = new THREE.CanvasTexture(glowCanvas);
-  const sunGlow = new THREE.Mesh(
-    new THREE.CircleGeometry(21, 32),
-    new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
-  );
-  sunGlow.position.set(5, 10.5, -ROOM.z - 84);
-  scene.add(sunGlow);
-  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(9.5, 32), new THREE.MeshBasicMaterial({ color: 0xffd778, fog: false }));
+  const sunTex = new THREE.CanvasTexture(glowCanvas);
+  sunTex.colorSpace = THREE.SRGBColorSpace;
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(21, 32), new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false, fog: false }));
   sunDisc.position.set(5, 10.5, -ROOM.z - 82);
   scene.add(sunDisc);
 })();
+mergeLamps(scene, [staticHallGroup, scene.getObjectByName('staticPropsArch')], (m) => m.isMeshBasicMaterial || (!m.map && m !== scene.userData.pipeLedMat && m.emissive?.r > 0.1));
 mergeStaticGroupByMaterial(staticHallGroup, { splitByShadow: true, namePrefix: 'mergedHall' });
 mergeFlatColorStaticGroup(staticHallGroup, { namePrefix: 'mergedHallCol', castShadow: false });
 
@@ -1102,7 +1034,9 @@ function createShredder(idx, x, z, beltZ1) {
     root.add(m);
     return m;
   };
-  rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2);
+  const beltBody = new THREE.Group();
+  root.add(beltBody);
+  beltBody.attach(rbox(1.2, 0.5, beltLen, 0x2b2b2b, x, 0.25, (beltZ0 + beltZ1) / 2));
   const beltDrawLen = Math.max(0.5, beltLen - 0.1);
   const beltTex = conveyorBeltTexture();
   const beltRepeatY = Math.max(1, Math.round(beltDrawLen / 1.1));
@@ -1116,7 +1050,8 @@ function createShredder(idx, x, z, beltZ1) {
   root.add(beltTrack);
   const binD = idx === 0 ? 1.4 : 0.9;
   const binZ = idx === 0 ? beltZ1 + 0.9 : beltZ1 + 0.55;
-  rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ);
+  beltBody.attach(rbox(1.6, 0.9, binD, 0x3fa56a, x, 0.45, binZ));
+  mergeFlatColorStaticGroup(beltBody, { namePrefix: 'mergedBeltBody' });
 
   return { idx, root, x, z, w, d, h, beltZ0, beltZ1, beltDrawLen, beltTex, beltRepeatY, machineGroup, machineBody, procMeshes, hopperHalo, hopperHit, rollers, statusLight, machineGlow };
 }
@@ -1187,7 +1122,7 @@ const furnace = (function createFurnace() {
   root.add(stackRing);
   procMeshes.push(stackRing);
 
-  const fireLight = new THREE.PointLight(0xff5500, 14, 11);
+  const fireLight = new THREE.PointLight(0xff8a35, 14, 9);
   fireLight.position.set(-1.35, 1.2, 0);
   root.add(fireLight);
   const mouthHalo = addGlowHalo(root, { color: 0xff8a24, size: 2.3, opacity: 0.55, pos: [-FURNACE.w / 2 - 0.14, 1.02, 0] });
@@ -1200,6 +1135,7 @@ const furnace = (function createFurnace() {
 })();
 
 loadHeroModel('./assets/models/furnace.glb', (gltf) => {
+  gltf.scene.traverse((o) => { if (o.material?.name === 'FurnaceFire') { o.material.color.setHex(0x3a2408); o.material.emissive.setRGB(1, 1.5, 0.45); o.material.emissiveIntensity = 1.05; } });   // satt orange statt rosa
   mergeStaticGroupByMaterial(gltf.scene, { namePrefix: 'mergedFurnaceHero' });
   mergeFlatColorStaticGroup(gltf.scene, { namePrefix: 'mergedFurnaceCol' });
   heroTemplates.furnace = gltf.scene;
@@ -1469,7 +1405,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   const beacons = obj.getObjectByName('PitBeacons');
   const display = obj.getObjectByName('PitDisplayScreen');
 
-  const dynNodes = [rollerL, rollerR, glowRingL, glowRingR, glowCore, beacons, display];
+  const dynNodes = [rollerL, rollerR, glowCore, beacons, display];
   for (const n of dynNodes) {
     if (!n) continue;
     n.userData.dynamic = true;
@@ -1511,7 +1447,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   let glowCoreMat = null;
   if (glowCore) {
     glowCore.traverse((ch) => {
-      if (ch.isMesh && ch.material && ch.material.emissive) glowCoreMat = ch.material;
+      if (ch.isMesh && ch.material && ch.material.emissive) { glowCoreMat = ch.material; glowCoreMat.emissive.setRGB(1, 1.5, 0.45); }
     });
   }
 
@@ -1523,13 +1459,17 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
     const savedRot = rNode.rotation.clone();
     const savedScale = rNode.scale.clone();
     if (rNode.parent) rNode.parent.remove(rNode);
+    const spin = new THREE.Group();                 // Walze komplett in 1 Mesh: Kernwelle als Kind der Dreh-Gruppe
+    spin.name = rNode.name; rNode.name += 'Core';
+    rNode.position.set(0, 0, 0); rNode.rotation.set(0, 0, 0); rNode.scale.set(1, 1, 1);
+    spin.add(rNode);
     rNode.traverse((ch) => { ch.userData.dynamic = false; });
-    mergeFlatColorStaticGroup(rNode, { namePrefix: 'mergedPitRoller', castShadow: false, receiveShadow: true });
-    rNode.position.copy(savedPos);
-    rNode.rotation.copy(savedRot);
-    rNode.scale.copy(savedScale);
-    rNode.userData.dynamic = true;
-    detachedRollers.push(rNode);
+    mergeFlatColorStaticGroup(spin, { namePrefix: 'mergedPitRoller', castShadow: false, receiveShadow: true });
+    spin.position.copy(savedPos);
+    spin.rotation.copy(savedRot);
+    spin.scale.copy(savedScale);
+    spin.userData.dynamic = true;
+    detachedRollers.push(spin);
   }
 
   // Statische Teile des Schachts per Material + Vertex-Farben zusammenfassen, damit Draw Calls < 150 bleiben
@@ -1540,8 +1480,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
   dropoffPit.procGroup.visible = false;
   dropoffPit.root.add(obj);
   dropoffPit.heroModel = obj;
-  if (rollerL) dropoffPit.rollerL = rollerL;
-  if (rollerR) dropoffPit.rollerR = rollerR;
+  if (detachedRollers.length === 2) [dropoffPit.rollerL, dropoffPit.rollerR] = detachedRollers;
   if (glowCoreMat) dropoffPit.glowCoreMat = glowCoreMat;
   dropoffPit.beaconMats = beaconMats;
   if (display) dropoffPit.displayMesh = display;
@@ -1553,9 +1492,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
 // ---------- Schrott ----------
 const scrapTypes = Object.keys(CONFIG.scrap);
 function pickScrapType() {
-  let r = Math.random();
-  for (const t of scrapTypes) { r -= CONFIG.scrap[t].chance; if (r <= 0) return t; }
-  return scrapTypes[0];
+  return rollScrapType(activeTier());
 }
 const scrapMats = {};
 const shinyScrapMats = {};
@@ -1624,10 +1561,12 @@ const SCRAP_GLB_SPECS = {
   motor:      { node: 'ScrapMotor',   scale: 1.15, half: 0.145 },
   elektronik: { node: 'ScrapBoard',   scale: 1.15, half: 0.045 },
   bitcoin:    { node: 'ScrapBitcoin', scale: 1.25, half: 0.065 },
+  ...EXTRA_SCRAP_SPECS,
 };
-const SCRAP_KIND_KEYS = ['blech', 'motor', 'elektronik', 'bitcoin'];
+const SCRAP_KIND_KEYS = Object.keys(SCRAP_GLB_SPECS);
 const NORMAL_INSTANCE_COLOR = new THREE.Color(1, 1, 1);
 const SHINY_INSTANCE_COLOR = new THREE.Color(2.05, 1.65, 0.42);
+const SCRAP_HUES = [0, 0, 0.6, 1.9, 2.9, 3.9, 4.9];   // Farbdrehung (Radiant), damit nicht jede Dose gleich aussieht
 const scrapInstMat = new THREE.Matrix4();
 const scrapShinyScaleMat = new THREE.Matrix4().makeScale(1.12, 1.12, 1.12);
 const scrapInstancing = {
@@ -1635,7 +1574,7 @@ const scrapInstancing = {
   failed: false,
   byKind: {},
   meshes: [],
-  owners: { blech: [], motor: [], elektronik: [], bitcoin: [] },
+  owners: Object.fromEntries(SCRAP_KIND_KEYS.map((k) => [k, []])),
   bitcoinMat: null,
 };
 
@@ -1652,11 +1591,12 @@ function scrapKindOf(obj) {
 
 const floorScrap = [];   // liegt am Boden und kann aufgehoben werden
 let scrapBotsRef = [];
+const scrapCounts = {};
 
 function syncScrapInstances() {
   if (!scrapInstancing.ready) return;
-  const counts = { blech: 0, motor: 0, elektronik: 0, bitcoin: 0 };
-  for (const k of SCRAP_KIND_KEYS) scrapInstancing.owners[k].length = 0;
+  const counts = scrapCounts;
+  for (const k of SCRAP_KIND_KEYS) { counts[k] = 0; scrapInstancing.owners[k].length = 0; }
 
   const pushInstance = (g, raycastOwner) => {
     const kind = scrapKindOf(g);
@@ -1673,11 +1613,13 @@ function syncScrapInstances() {
       im.setMatrixAt(idx, g.matrixWorld);
       im.setColorAt(idx, NORMAL_INSTANCE_COLOR);
     }
+    im.geometry.attributes.aHue.array[idx] = g.userData.bitcoin || g.userData.shiny || SCRAP_GLB_SPECS[kind].fixedHue ? 0 : SCRAP_HUES[g.id % SCRAP_HUES.length];
     scrapInstancing.owners[kind][idx] = raycastOwner;
     counts[kind] = idx + 1;
   };
 
   for (let i = 0; i < floorScrap.length; i++) {
+    if (!areas.annexSeen && areas.inAnnex(floorScrap[i])) continue;   // Lager hinter der Wand nicht zeichnen
     pushInstance(floorScrap[i], floorScrap[i]);
   }
   for (let i = 0; i < scrapBotsRef.length; i++) {
@@ -1692,8 +1634,10 @@ function syncScrapInstances() {
     const im = scrapInstancing.byKind[k];
     if (!im) continue;
     im.count = counts[k];
+    im.visible = im.count > 0;   // leere Arten kosten keinen Draw Call
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.geometry.attributes.aHue.needsUpdate = true;
   }
 }
 
@@ -1708,7 +1652,7 @@ function syncScrapInstances() {
           const list = [];
           for (const kind of SCRAP_KIND_KEYS) {
             const spec = SCRAP_GLB_SPECS[kind];
-            const node = gltf.scene.getObjectByName(spec.node);
+            const node = extraScrapMesh(kind) || gltf.scene.getObjectByName(spec.node);
             let mesh = node && node.isMesh ? node : null;
             if (!mesh && node) {
               node.traverse((ch) => { if (!mesh && ch.isMesh) mesh = ch; });
@@ -1722,6 +1666,8 @@ function syncScrapInstances() {
               : new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.35 });
             mat.vertexColors = Boolean(geo.attributes.color);
             applyStylizedRim(mat, RIM_OPTS);
+            applyInstanceHue(mat);
+            geo.setAttribute('aHue', new THREE.InstancedBufferAttribute(new Float32Array(SCRAP_INSTANCE_CAP), 1));
             if (kind === 'bitcoin') {
               scrapInstancing.bitcoinMat = mat;
             }
@@ -1762,6 +1708,16 @@ function syncScrapInstances() {
   }
 })();
 
+onExtraScrap((kind, mesh) => {   // Blender-Modell ist da: einfachen Ersatz austauschen
+  const im = scrapInstancing.byKind[kind];
+  if (!im) return;                // scrap_pack.glb lädt noch und nimmt gleich das richtige Modell
+  const geo = mesh.geometry.clone();
+  geo.setAttribute('aHue', im.geometry.attributes.aHue);
+  im.geometry = geo;
+  im.material.roughness = mesh.material.roughness;
+  im.material.metalness = mesh.material.metalness;
+});
+
 function makeBitcoinScrap() {
   const g = new THREE.Group();
   const half = scrapInstancing.ready ? SCRAP_GLB_SPECS.bitcoin.half : 0.05;
@@ -1783,7 +1739,7 @@ function makeScrap(type, shiny = false) {
   const safeType = SCRAP_GLB_SPECS[type] ? type : 'elektronik';
   let half = scrapInstancing.ready
     ? SCRAP_GLB_SPECS[safeType].half
-    : (type === 'blech' ? 0.18 : type === 'motor' ? 0.19 : 0.04);
+    : (EXTRA_SCRAP_SPECS[type]?.half ?? (type === 'blech' ? 0.18 : type === 'motor' ? 0.19 : 0.04));
   if (!scrapInstancing.ready) {
     const mk = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
     if (type === 'blech') {
@@ -1801,6 +1757,9 @@ function makeScrap(type, shiny = false) {
         const c = mk(scrapGeo.motorCoil, coilMat, sx, 0, 0);
         c.rotation.y = Math.PI / 2;
       }
+    } else if (extraScrapMesh(type)) {
+      const ex = extraScrapMesh(type);
+      mk(ex.geometry, shiny ? shinyScrapMats[type] : ex.material);
     } else {
       mk(scrapGeo.board, shiny ? shinyScrapMats.elektronik : pcbMat);
       mk(scrapGeo.pcbGold, shiny ? shinyChipMat : chipGoldMat, 0, 0, 0.145);
@@ -1884,10 +1843,7 @@ let audio = null;
 let sfxMasterGain = null;
 let ambience = null;
 let audioPrefs = loadAudioPrefs();
-let vacHumOsc = null;
-let vacHumGain = null;
-let noiseBuf = null;
-let lastShredSfx = 0;
+const sfx = createSfx();
 
 function syncAudioHud() {
   const btn = $('btn-mute');
@@ -1936,23 +1892,7 @@ function initAudio() {
     sfxMasterGain = audio.createGain();
     sfxMasterGain.gain.value = audioPrefs.muted ? 0.0001 : Math.max(0.0001, audioPrefs.volume ?? 0.7);
     sfxMasterGain.connect(audio.destination);
-    // Sanftes Sauger-Brummen (gefilterter Oszillator)
-    vacHumOsc = audio.createOscillator();
-    vacHumOsc.type = 'sawtooth';
-    vacHumOsc.frequency.value = 92;
-    const filt = audio.createBiquadFilter();
-    filt.type = 'lowpass';
-    filt.frequency.value = 230;
-    filt.Q.value = 1.4;
-    vacHumGain = audio.createGain();
-    vacHumGain.gain.value = 0.0001;
-    vacHumOsc.connect(filt).connect(vacHumGain).connect(sfxMasterGain);
-    vacHumOsc.start();
-    // Kurzer Rauschpuffer für mechanisches Schredder-Knirschen
-    const len = Math.floor(audio.sampleRate * 0.14);
-    noiseBuf = audio.createBuffer(1, len, audio.sampleRate);
-    const ch = noiseBuf.getChannelData(0);
-    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    sfx.attach(audio, sfxMasterGain);
     // Dezentes Fabrik-Ambiente (startet erst nach User-Geste)
     ambience = createFactoryAmbience(audio, { muted: audioPrefs.muted, volume: audioPrefs.volume });
     ambience.start(audio);
@@ -1962,97 +1902,16 @@ function initAudio() {
 }
 syncAudioHud();
 
-function updateVacuumAudio(active) {
-  if (!audio || !vacHumGain) return;
-  const target = active && !audioPrefs.muted ? 0.036 : 0.0001;
-  vacHumGain.gain.setTargetAtTime(target, audio.currentTime, 0.05);
+// Klänge kommen aus sfx.js (Kompressor + Begrenzer -> sfxMasterGain)
+const sfxOn = () => Boolean(audio && sfxMasterGain && !audioPrefs.muted);
+function updateVacuumAudio(active, fill = 0) { sfx.vacuum(Boolean(active) && sfxOn(), fill); }
+function playShredSound(item = null, vol = 1) {
+  if (sfxOn()) sfx.bite(item === 'schuss' ? item : materialOf(item), vol);
 }
-
-function playShredSound() {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const now = performance.now();
-  if (now - lastShredSfx < 110) return;
-  lastShredSfx = now;
-  const t = audio.currentTime;
-  if (noiseBuf) {
-    const src = audio.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = audio.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(480, t);
-    bp.Q.value = 1.8;
-    const gn = audio.createGain();
-    gn.gain.setValueAtTime(0.06, t);
-    gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.10);
-    src.connect(bp).connect(gn).connect(sfxMasterGain);
-    src.start(t);
-  }
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'sawtooth';
-  o.frequency.setValueAtTime(125, t);
-  o.frequency.exponentialRampToValueAtTime(62, t + 0.09);
-  gn.gain.setValueAtTime(0.045, t);
-  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(t); o.stop(t + 0.095);
-}
-
 function playPressImpactSound(dist = 0) {
-  if (!audio || !sfxMasterGain || audioPrefs.muted || dist > 16) return;
-  const t = audio.currentTime;
-  const att = Math.max(0.18, 1 - dist / 16);
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'triangle';
-  o.frequency.setValueAtTime(105, t);
-  o.frequency.exponentialRampToValueAtTime(36, t + 0.15);
-  gn.gain.setValueAtTime(0.10 * att, t);
-  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(t); o.stop(t + 0.17);
+  if (sfxOn() && dist <= 16) sfx.press(Math.max(0.18, 1 - dist / 16));
 }
-
-function playPayoutSound(kind = 'normal') {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const t = audio.currentTime;
-  if (kind === 'bitcoin') {
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-    notes.forEach((f, idx) => {
-      const at = t + idx * 0.055;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.0001, at);
-      gn.gain.exponentialRampToValueAtTime(0.09, at + 0.015);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.25);
-    });
-  } else if (kind === 'crit') {
-    const notes = [587.33, 739.99, 880, 1174.66];
-    notes.forEach((f, idx) => {
-      const at = t + idx * 0.032;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.0001, at);
-      gn.gain.exponentialRampToValueAtTime(0.08, at + 0.012);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.20);
-    });
-  } else {
-    [880, 1318.5].forEach((f, idx) => {
-      const at = t + idx * 0.04;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'sine';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.075, at);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.12);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.13);
-    });
-  }
-}
+function playPayoutSound(kind = 'normal', step = null) { if (sfxOn()) sfx.cash(kind, step); }
 
 function playDeliveryTone(index) {
   if (!audio || !sfxMasterGain || audioPrefs.muted) return;
@@ -2071,15 +1930,7 @@ function playDeliveryTone(index) {
     o.start(at); o.stop(at + step);
   }
 }
-function blip(freq, dur = 0.08, vol = 0.12) {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'triangle'; o.frequency.value = freq;
-  gn.gain.setValueAtTime(vol, audio.currentTime);
-  gn.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(); o.stop(audio.currentTime + dur);
-}
+function blip(freq, dur = 0.08, vol = 0.12) { if (sfxOn()) sfx.blip(freq, dur, vol); }
 
 // ---------- Hilfen für Schrott-Einträge (abwärtskompatibel) ----------
 function itemType(item) { return typeof item === 'string' ? item : (item?.type || 'blech'); }
@@ -2098,6 +1949,7 @@ function itemProduct(item) {
   if (item && typeof item === 'object' && item.bitcoin) return 'gold';
   return CONFIG.scrap[itemType(item)]?.product || 'stahl';
 }
+function materialOf(item) { return item ? feelMaterial(item, itemProduct(item)) : 'stahl'; } // Funkenfarbe + Klang
 function makeBucketItem(obj) {
   return {
     type: obj.userData.type || 'blech',
@@ -2138,8 +1990,28 @@ const shredderSlots = [
 function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(item), 0); }
 function addShake(amount) { state.shake = Math.min(0.18, (state.shake || 0) + amount); }
 function addRecoil(amount) { state.recoil = Math.min(0.028, (state.recoil || 0) + amount); }
+// Verschleiß: stumpfe Messer/Walzen schneiden langsamer und bringen weniger Geld
+function bladeLevel() { return Math.max(0, Math.min(1, progress.blade ?? 1)); }
+function bladeValueMult() {
+  const minV = CONFIG.wear?.minValue ?? 0.5;
+  return minV + (1 - minV) * bladeLevel();
+}
+// Schnittwerte (Drehzahl/Vorschub, cutting.js): Faktoren pro Material, nie schlechter als 1,0
+const cutting = createCutting({ scrap: CONFIG.scrap, getTier: activeTier, getStore: () => progress.cut });
+const cutFx = (item) => cutting.effect(itemType(item));
+function wearBlade(item) {
+  const before = bladeLevel();
+  progress.blade = Math.max(0, before - (CONFIG.wear?.perPiece ?? 0.005) * cutFx(item).wear);
+  cutUi.piece(itemType(item));
+  const warnAt = CONFIG.wear?.warnAt ?? 0.35;
+  if (before >= warnAt && progress.blade < warnAt) {
+    pushMoneyFeed('🔧 MESSER STUMPF: im Skilltree nachschleifen', 'event');
+    banner('Messer werden stumpf! Weniger Geld pro Teil. Im Skilltree nachschleifen.', 4);
+  }
+}
 function effectiveSecondsPerPiece() {
-  const baseSec = stat('secondsPerPiece') || CONFIG.machine.secondsPerPiece;
+  const minS = CONFIG.wear?.minSpeed ?? 0.5;
+  const baseSec = (stat('secondsPerPiece') || CONFIG.machine.secondsPerPiece) / (minS + (1 - minS) * bladeLevel());
   const evBoost = Math.max(1, stat('eventBoost') || 1);
   const fieberMult = 1 / (1 + (3 / 7) * evBoost); // bei evBoost=1 -> 0.70 wie bisher
   return baseSec * (state.event?.id === 'fieber' ? fieberMult : 1);
@@ -2149,6 +2021,7 @@ let lastMilestoneKey = '';
 function updateMilestoneHud(force = false) {
   const wrap = $('milestone');
   if (!wrap) return;
+  if (state.phase !== 'tree') progress.money = state.money; // Maschinen kosten Geld: Ziel-Karte braucht den aktuellen Stand
   const ms = getNextMilestone(progress);
   if (!ms) {
     if (!wrap.hidden) wrap.hidden = true;
@@ -2192,6 +2065,16 @@ function updateEventHud() {
 }
 updateMilestoneHud(true);
 
+// Ziele: Tagesaufträge und Tutorial (goals.js)
+const goals = createGoals({
+  scene, camera, state, progress, floorScrap, stat, config: CONFIG, addEarned, save: safeSave, isDemo,
+  forceTutorial: params.get('tutorial') === '1', noTutorial: params.has('tree'),
+  tier: activeTier, player: () => player, hasPress: () => levelOf('r4') > 0 || levelOf('r11') > 0,
+  pit: PIT, elevator: new THREE.Vector3(-ROOM.x + 0.7, 0, 0), gate: { x: 0, z: -9 }, slotsUsed: () => bucketSlots(),
+  banner: (t, s) => banner(t, s), feed: (t, k) => pushMoneyFeed(t, k), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
+  modalOpen: () => isSaveModalOpen(), closeStats: () => closeStatsModal(),
+});
+
 function startDay(forcedEventId = null) {
   state.time = 0; state.nextDelivery = 0;
   state.dayClock = 0; state.clearSec = 0;
@@ -2209,7 +2092,9 @@ function startDay(forcedEventId = null) {
   updateEventHud();
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
-  for (let i = 0; i < n; i++) state.deliveryTimes.push(((i + 0.4) / n) * stat('dayLength') * 0.8);
+  for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap'));
+  areas.fillStock(floorScrap, makeScrap);
+  goals.event('day-start');
 }
 startDay();
 
@@ -2240,7 +2125,7 @@ function popup(worldPos, text, opts = {}) {
 
 function pushMoneyFeed(text, kind = 'normal') {
   const feed = $('money-feed');
-  if (!feed) return;
+  if (!feed || feel.plate(text, kind)) return;
   const el = document.createElement('div');
   el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : kind === 'event' ? ' event' : kind === 'press' ? ' press' : '');
   el.textContent = text;
@@ -2455,7 +2340,8 @@ function isSaveModalOpen() {
   // gilt für beide Inline-Fenster (Save und Erfolge): Spiel pausiert, Tasten gehen ins Fenster
   const modal = $('save-modal');
   const stats = $('stats-modal');
-  return Boolean((modal && !modal.hidden) || (stats && !stats.hidden));
+  const cut = $('cut-modal');
+  return Boolean((modal && !modal.hidden) || (stats && !stats.hidden) || (cut && !cut.hidden));
 }
 
 // ---------- Erfolge & Statistik ----------
@@ -2481,6 +2367,7 @@ function renderStatsModal() {
     ['Bester Tag', '$' + (st.bestDay || 0).toLocaleString('de-DE')],
     ['Tage geschafft', (st.days || 0).toLocaleString('de-DE')],
     ['Gesamt verdient', '$' + Math.floor(progress.totalEarned || 0).toLocaleString('de-DE')],
+    ...goals.statRows(),
   ];
   const grid = $('stats-grid');
   grid.replaceChildren(...rows.map(([label, val]) => {
@@ -2555,6 +2442,7 @@ function applyImportedSaveState() {
   state.money = progress.money;
   state.day = progress.day;
   state.dayStartMoney = progress.money;
+  goals.event('import');
   state.bucket.length = 0;
   state.queue.length = 0; state.current = null; state.busy = 0;
   state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
@@ -2562,6 +2450,7 @@ function applyImportedSaveState() {
   resetCrane();
   syncFactoryUpgrades();
   syncTierTheme();
+  areas.takeNews();
   updateMilestoneHud(true);
   $('money').textContent = '$' + state.money.toLocaleString('de-DE');
   $('day-num').textContent = 'TAG ' + state.day;
@@ -2635,6 +2524,23 @@ $('save-import')?.addEventListener('click', (e) => {
   }
   applyImportedSaveState();
   setSaveStatus(`✓ Geladen: Tag ${res.state.day}, $${res.state.money.toLocaleString('de-DE')}, ${res.state.points} Pkt (Stufe ${res.state.tier}).`, 'ok');
+});
+
+// ---------- Schredder-Pult (Taste F) ----------
+const cutUi = createCutUi(scene, {
+  cutting, rim: RIM_OPTS, blip, feed: pushMoneyFeed,
+  canOpen: () => (state.phase === 'day' || state.phase === 'evening') && $('overlay').style.display === 'none' && !isSaveModalOpen() && cutUi.near(player),
+  onOpen() {
+    mouseDown = false;
+    updateVacuumAudio(false);
+    for (const k in keys) keys[k] = false;
+    document.exitPointerLock?.();
+  },
+  onClose() {
+    if (!isDemo) saveCut();
+    try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
+    setTimeout(() => { if (!document.pointerLockElement && (state.phase === 'day' || state.phase === 'evening') && !isSaveModalOpen()) $('overlay').style.display = 'flex'; }, 600);
+  },
 });
 
 // ---------- Eingabe ----------
@@ -2718,12 +2624,15 @@ function lookTarget(maxReach = stat('reach')) {
   if (shredders[1].root.visible) targets.push(shredders[1].hopperHit, shredders[1].machineBody);
   if (press.root.visible) targets.push(press.hit);
   targets.push(dropoffPit.hit);
+  areas.addTargets(targets);
   const hits = ray.intersectObjects(targets, !scrapInstancing.ready);
   for (const h of hits) {
     if (h.object === shredders[0].machineBody || h.object === shredders[1].machineBody) return null;
     if (h.object.userData.hopper) return { kind: 'hopper', shredderIndex: h.object.userData.shredderIndex || 0, point: h.point };
     if (h.object.userData.press) return { kind: 'press', point: h.point };
     if (h.object.userData.pit) return { kind: 'pit', point: h.point };
+    if (areas.separated(player.x, player.z, h.point.x, h.point.z)) return null;   // Wand dazwischen
+    if (h.object.userData.area !== undefined) return { kind: 'area', area: h.object.userData.area, point: h.point };
     if (h.object.isInstancedMesh && h.object.userData.scrapKind && h.instanceId !== undefined) {
       const o = scrapInstancing.owners[h.object.userData.scrapKind]?.[h.instanceId];
       if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
@@ -2744,6 +2653,7 @@ function registerCombo(increment = true) {
     state.combo = 1;
   }
   state.comboTimer = 5.0;
+  goals.event('combo', state.combo);
 }
 
 function enqueueScrap(item, shredderIdx = 0) {
@@ -2766,6 +2676,7 @@ const projMats = {
   elektronik: new THREE.MeshStandardMaterial({ color: 0x2fa8d8, roughness: 0.35, metalness: 0.4 }),
   gold: new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.8 }),
 };
+for (const t of scrapTypes) projMats[t] ||= new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.4, metalness: 0.35 });
 function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   const key = (item && (item.bitcoin || item.shiny)) ? 'gold' : itemType(item);
   const mesh = new THREE.Mesh(projGeo, projMats[key] || projMats.blech);
@@ -2782,9 +2693,11 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   });
 }
 
-function awardPitScrap(item, originPos = null) {
+// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl, label = Text im Geld-Feed
+function awardPitScrap(item, originPos = null, opts = null) {
   if (!item) return;
-  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1));
+  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult() * cutFx(item).value * (opts?.mult ?? 1));
+  wearBlade(item);
   let isCrit = false;
   if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
     payout *= 2;
@@ -2807,19 +2720,25 @@ function awardPitScrap(item, originPos = null) {
   }
   state.money += payout;
   addEarned(payout);
+  life.payout();
   recordScrap(item);
-  state.pitCount = (state.pitCount || 0) + 1;
-  state.pitEarned = (state.pitEarned || 0) + payout;
-  state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
-  updatePitDisplay(state.pitCount, state.pitEarned);
+  if (!opts) {
+    state.pitCount = (state.pitCount || 0) + 1;
+    state.pitEarned = (state.pitEarned || 0) + payout;
+    state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
+    updatePitDisplay(state.pitCount, state.pitEarned);
+  }
+  goals.event('scrap', { item, via: opts ? 'area' : 'pit' });
 
   const bx = originPos ? originPos.x : PIT.x;
   const by = originPos ? Math.max(-0.4, originPos.y) : -0.3;
   const bz = originPos ? originPos.z : PIT.z;
   sparks.burst(bx, by, bz, isCrit ? 14 : 9, 2.8, 0.55, item.bitcoin ? 0xffd24a : 0x28d7ff);
-  const popPos = new THREE.Vector3(PIT.x + rand(-0.6, 0.6), 0.75, PIT.z + rand(-0.6, 0.6));
+  const popPos = new THREE.Vector3((opts?.x ?? PIT.x) + rand(-0.6, 0.6), opts?.y ?? 0.75, (opts?.z ?? PIT.z) + rand(-0.6, 0.6));
+  const feedLabel = opts?.label ? ` ${opts.label}` : '';
   const isBtc = !!(item && item.bitcoin);
-  popup(popPos, (isBtc ? '₿ ' : '') + '+$' + payout + (isCrit ? ' CRIT!' : ''), { color: isBtc || isCrit ? '#ffd24a' : '#7dff9a' });
+  feel.money(popPos, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal');
+  feel.fountain(bx, bz, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal', materialOf(item), opts?.y);
   if (isBtc) {
     pushMoneyFeed(`+$${payout}`, 'normal');
     pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
@@ -2827,17 +2746,37 @@ function awardPitScrap(item, originPos = null) {
     playPayoutSound('bitcoin');
     addShake(0.11);
   } else if (isCrit) {
-    pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
+    pushMoneyFeed(`+$${payout}${feedLabel} CRIT!`, 'crit');
     if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('crit');
     addShake(0.055);
   } else {
-    pushMoneyFeed(`+$${payout}`, 'normal');
+    pushMoneyFeed(`+$${payout}${feedLabel}`, 'normal');
     if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('normal');
     addShake(0.022);
   }
-  playShredSound();
+  playShredSound(item);
+}
+
+// Verkauf an der Spezialmaschine eines Anbaus (nur 'ihr' Schrott)
+function awardAreaScrap(item, i) {
+  const p = areas.dropPos(i);
+  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z, label: areas.label(i).toUpperCase() });
+  areas.pulse(i);
+}
+function dropBucketIntoArea(i) {
+  const from = new THREE.Vector3(player.x, 1.15, player.z);
+  let k, n = 0;
+  while ((k = areas.matchIndex(i, state.bucket)) >= 0) {
+    const it = state.bucket.splice(k, 1)[0];
+    spawnShotProjectile(it, from, areas.dropPos(i), () => awardAreaScrap(it, i));
+    n++;
+  }
+  if (!n) { blip(140, 0.15); return; }
+  addShake(0.028);
+  addRecoil(0.012);
+  updateBucketModel();
 }
 
 function dropBucketIntoPit() {
@@ -2859,6 +2798,7 @@ function collectScrapObj(obj) {
   const w = scrapObjWeight(obj);
   if (bucketSlots() + w > stat('slots')) return false;
   state.bucket.push(makeBucketItem(obj));
+  goals.event('collect');
   scene.remove(obj);
   const idx = floorScrap.indexOf(obj);
   if (idx !== -1) floorScrap.splice(idx, 1);
@@ -2872,7 +2812,9 @@ function useBucket() {
   if (!tg) return;
   if (tg.kind === 'scrap') {
     if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
-    blip(520);
+    if (sfxOn()) sfx.plop();
+  } else if (tg.kind === 'area') {
+    dropBucketIntoArea(tg.area);
   } else if (tg.kind === 'pit' && state.bucket.length) {
     dropBucketIntoPit();
   } else if (tg.kind === 'hopper' && state.bucket.length) {
@@ -2895,7 +2837,9 @@ function useBucket() {
 
 // ---------- Update ----------
 const BEAMS = [
+  CUT_DESK.collider,
   ...propColliders,
+  ...HEAP_COLLIDERS,
   { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 },
   { x0: MACHINE.x - MACHINE.w / 2 - 0.5, x1: MACHINE.x + MACHINE.w / 2 + 0.5, z0: MACHINE.z - MACHINE.d / 2 - 0.5, z1: MACHINE.z + MACHINE.d / 2 + 0.5 },
 ];
@@ -2906,11 +2850,14 @@ const PRESS_COL = { x0: PRESS.x - PRESS.w / 2 - 0.3, x1: PRESS.x + PRESS.w / 2 +
 function blocked(x, z) {
   const cab = state.elevOpen && Math.abs(z) < EL.w / 2 - 0.4 && x < -ROOM.x + 0.5 && x > -ROOM.x - 2.8;
   if (cab) return false;
+  const annex = areas.blocks(x, z);
+  if (annex !== null) return annex;
   if (x < -ROOM.x + 0.5 || x > ROOM.x - 0.5 || z < -ROOM.z + 0.5 || z > ROOM.z - 0.5) return true;
   if (Math.hypot(x - PIT.x, z - PIT.z) < PIT.playerColRadius) return true;
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
   if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
+  if (life.blocks(x, z, player.x, player.z)) return true;
   if (cc0Colliders.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
@@ -2921,7 +2868,8 @@ const tmpNozzle = new THREE.Vector3();
 const tmpTargetPos = new THREE.Vector3();
 
 function tick(dt) {
-  if (state.phase === 'tree') { updateVacuumAudio(false); return; }
+  goals.update();
+  if (state.phase === 'tree') { updateVacuumAudio(false); feel.clear(); return; }
   // Laufen
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -2935,6 +2883,7 @@ function tick(dt) {
   }
   const moving = canMove && (f || s);
   state.bob = (state.bob || 0) + (moving ? dt * stat('speed') * 1.9 : 0);
+  if (sfxOn()) sfx.walk(state.bob);
   const shAmt = state.shake || 0;
   const shX = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
   const shY = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
@@ -2953,17 +2902,19 @@ function tick(dt) {
   if (state.phase === 'day' || state.phase === 'evening') {
     state.dayClock += dt;
     if (!state.clearSec && state.deliveryTimes.length && state.nextDelivery >= state.deliveryTimes.length &&
-        state.announceLeft <= 0 && floorScrap.length === 0 && flyingProjectiles.length === 0 && state.bucket.length === 0) {
+        state.announceLeft <= 0 && !floorScrap.some(areas.isHallScrap) && flyingProjectiles.length === 0 && state.bucket.length === 0) {
       state.clearSec = state.dayClock;
       pushMoneyFeed(`⏱️ HALLE LEER: ${fmtClock(state.clearSec)}`, 'event');
+      goals.event('clear', state.clearSec);
     }
   }
   if (state.phase === 'day') {
     state.time += dt;
-    if (state.time >= stat('dayLength')) {
+    // Kein Timer: Der Tag endet, sobald die letzte Lieferung in der Halle gelandet ist.
+    if (state.nextDelivery >= state.deliveryTimes.length && state.announceLeft <= 0) {
       state.phase = 'evening';
       state.elevOpen = true;
-      banner('Tag vorbei! Füll noch Maschinen auf, dann nimm den Aufzug links.', 8);
+      banner('Letzte Lieferung ist da! Räum noch auf, dann nimm den Aufzug links.', 8);
       blip(330, 0.4);
     }
     const i = state.nextDelivery;
@@ -2990,6 +2941,7 @@ function tick(dt) {
   if (state.gateTimer > 0) state.gateTimer -= dt;
   const gateTarget = state.gateTimer > 0 || (state.announceLeft > 0 && state.announceLeft < 1.5) ? 1 : 0;
   state.gateOpen += (gateTarget - state.gateOpen) * Math.min(1, dt * 3);
+  if (sfxOn()) sfx.gate(gateTarget);
   door.position.y = GATE.h / 2 + state.gateOpen * (GATE.h - 0.1);
 
   // Schrott fällt & Glitzern für Shiny/Bitcoin
@@ -3011,6 +2963,7 @@ function tick(dt) {
         g.position.y = g.userData.half;
         g.userData.falling = false;
         puffs.burst(g.position.x, 0.1, g.position.z, 4, 0.7, 0.9, 0x8a7358);
+        if (sfxOn()) sfx.land();
         g.userData.vz = 0;
         g.rotation.x = g.rotation.z = 0;
       }
@@ -3043,9 +2996,9 @@ function tick(dt) {
       const dx = player.x - g.position.x;
       const dz = player.z - g.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist <= magnetR && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
+      if (dist <= magnetR && !areas.separated(player.x, player.z, g.position.x, g.position.z) && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
         if (dist < 0.85) {
-          if (collectScrapObj(g)) blip(560, 0.06, 0.09);
+          if (collectScrapObj(g) && sfxOn()) sfx.plop();
         } else {
           const step = Math.min(dist, pullSpeed * dt);
           g.position.x += (dx / dist) * step;
@@ -3059,7 +3012,8 @@ function tick(dt) {
   // 2. Sauger-Kanone (gedrückter Linksklick)
   const vacPow = stat('vacuumPower');
   const vacActive = canMove && vacPow > 0 && mouseDown;
-  updateVacuumAudio(vacActive);
+  const vacFill = vacActive ? bucketSlots() / Math.max(1, stat('slots')) : 0;
+  updateVacuumAudio(vacActive, vacFill);
   const vacTargetZ = vacActive ? -0.72 + Math.sin(nowSec * 28) * 0.022 : -0.72;
   vacuumModel.position.z += (vacTargetZ - vacuumModel.position.z) * Math.min(1, dt * 16);
   const vacTargetRotX = vacActive ? 0.08 + Math.sin(nowSec * 24) * 0.026 : 0.08;
@@ -3079,13 +3033,16 @@ function tick(dt) {
     nozzleTip.getWorldPosition(tmpNozzle);
     camera.getWorldDirection(tmpCamDir);
     const tgVac = lookTarget(vacRange);
-    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press' || tgVac.kind === 'pit') && state.bucket.length > 0) {
+    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press' || tgVac.kind === 'pit' || (tgVac.kind === 'area' && areas.matchIndex(tgVac.area, state.bucket) >= 0)) && state.bucket.length > 0) {
       vacFireTimer -= dt;
       if (vacFireTimer <= 0) {
         vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
-        const item = state.bucket.pop();
+        const item = tgVac.kind === 'area' ? state.bucket.splice(areas.matchIndex(tgVac.area, state.bucket), 1)[0] : state.bucket.pop();
         let onArrive = null;
-        if (tgVac.kind === 'pit') {
+        if (tgVac.kind === 'area') {
+          tmpTargetPos.copy(areas.dropPos(tgVac.area));
+          onArrive = () => awardAreaScrap(item, tgVac.area);
+        } else if (tgVac.kind === 'pit') {
           tmpTargetPos.set(PIT.x + rand(-0.6, 0.6), -0.85, PIT.z + rand(-0.5, 0.5));
           const arrivePos = tmpTargetPos.clone();
           onArrive = () => awardPitScrap(item, arrivePos);
@@ -3101,7 +3058,7 @@ function tick(dt) {
         vacuumModel.position.z = -0.66;
         addShake(0.022);
         addRecoil(0.012);
-        playShredSound();
+        playShredSound('schuss');
         spawnShotProjectile(item, tmpNozzle, tmpTargetPos, onArrive);
         const vx = (tmpTargetPos.x - tmpNozzle.x) * 3.5;
         const vy = (tmpTargetPos.y - tmpNozzle.y) * 3.5;
@@ -3114,6 +3071,7 @@ function tick(dt) {
       const vacCone = Math.max(0.5, stat('vacuumCone') || 1);
       const vacHalfAngle = Math.min(1.45, Math.acos(0.72) * vacCone);
       const vacMinDot = Math.cos(vacHalfAngle);
+      feel.suction(tmpNozzle, tmpCamDir, vacRange, vacCone, vacFill, dt);
       if (Math.random() < 0.75) {
         const sp = 0.4 * Math.min(2.2, vacCone);
         const sx = tmpNozzle.x + tmpCamDir.x * 2.2 + rand(-sp, sp);
@@ -3126,7 +3084,7 @@ function tick(dt) {
         if (g.userData.falling || g.userData.carriedByBot) continue;
         tmpToObj.subVectors(g.position, camera.position);
         const camDist = tmpToObj.length();
-        if (camDist > vacRange) continue;
+        if (camDist > vacRange || areas.separated(player.x, player.z, g.position.x, g.position.z)) continue;
         const dot = camDist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(camDist)) : 1;
         if (dot > vacMinDot || camDist < 1.8) {
           if (bucketSlots() + scrapObjWeight(g) > stat('slots')) continue;
@@ -3136,7 +3094,9 @@ function tick(dt) {
           const nozDist = Math.hypot(dirX, dirY, dirZ);
           if (nozDist < 0.55) {
             if (collectScrapObj(g)) {
-              blip(640, 0.05, 0.08);
+              if (sfxOn()) sfx.plop();
+              vacuumModel.position.z = -0.665; // kleiner Ruck beim Einsaugen
+              addRecoil(0.006);
               vacParticles.burst(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, 8, 2.4, 0.26, 0x28d7ff);
             }
           } else {
@@ -3183,6 +3143,7 @@ function tick(dt) {
 
             const shrink = nozDist < 1.7 ? Math.max(0.22, (nozDist - 0.3) / 1.4) : 1;
             g.scale.setScalar(shrink);
+            feel.stretch(g, ux, uy, uz, nozDist);
             if (Math.random() < 0.55) {
               vacParticles.emit(
                 g.position.x, g.position.y + 0.08, g.position.z,
@@ -3223,7 +3184,7 @@ function tick(dt) {
     if (dropoffPit.rollerL) dropoffPit.rollerL.rotation.z += dt * rollerSpeed;
     if (dropoffPit.rollerR) dropoffPit.rollerR.rotation.z -= dt * rollerSpeed;
     if (dropoffPit.glowCoreMat && dropoffPit.glowCoreMat.emissive) {
-      dropoffPit.glowCoreMat.emissiveIntensity = 1.45 + Math.sin(nowSec * 3.8) * 0.42 + (state.pitSpinBoost || 0) * 0.35;
+      dropoffPit.glowCoreMat.emissiveIntensity = 0.95 + Math.sin(nowSec * 3.8) * 0.2 + (state.pitSpinBoost || 0) * 0.35;
     }
     for (let bi = 0; bi < dropoffPit.beaconMats.length; bi++) {
       const bm = dropoffPit.beaconMats[bi];
@@ -3323,11 +3284,11 @@ function tick(dt) {
           bot.mesh.rotation.y = Math.atan2(dx, dz);
         }
       } else {
-        if (!bot.targetObj || !floorScrap.includes(bot.targetObj) || bot.targetObj.userData.falling || bot.targetObj.userData.carriedByBot) {
+        if (!bot.targetObj || !floorScrap.includes(bot.targetObj) || bot.targetObj.userData.falling || bot.targetObj.userData.carriedByBot || areas.inAnnex(bot.targetObj)) {
           bot.targetObj = null;
           let best = null, bestD = Infinity;
           for (const g of floorScrap) {
-            if (g.userData.falling || g.userData.carriedByBot) continue;
+            if (g.userData.falling || g.userData.carriedByBot || areas.inAnnex(g)) continue;
             const targetedByOther = bots.some((other, oi) => oi !== i && oi < activeBots && other.targetObj === g);
             const d = Math.hypot(g.position.x - bot.x, g.position.z - bot.z) + (targetedByOther ? 20 : 0);
             if (d < bestD) { bestD = d; best = g; }
@@ -3434,11 +3395,11 @@ function tick(dt) {
 
     if (crane.mode === 'idle') {
       crane.clawY += (CRANE_REST_CLAW_Y - crane.clawY) * Math.min(1, dt * 6);
-      if (!crane.targetObj || !floorScrap.includes(crane.targetObj) || crane.targetObj.userData.falling || crane.targetObj.userData.carriedByBot) {
+      if (!crane.targetObj || !floorScrap.includes(crane.targetObj) || crane.targetObj.userData.falling || crane.targetObj.userData.carriedByBot || areas.inAnnex(crane.targetObj)) {
         crane.targetObj = null;
         let best = null, bestScore = Infinity;
         for (const g of floorScrap) {
-          if (g.userData.falling || g.userData.carriedByBot) continue;
+          if (g.userData.falling || g.userData.carriedByBot || areas.inAnnex(g)) continue;
           const d = Math.hypot(g.position.x - crane.x, g.position.z - crane.z);
           const score = d + (g.position.z < -4 ? -6 : 0);
           if (score < bestScore) { bestScore = score; best = g; }
@@ -3559,7 +3520,7 @@ function tick(dt) {
 
   // Schmelzofen: Feuerlicht, Hitzefunken & Barren-Veredelung
   if (furnace.root.visible) {
-    furnace.fireLight.intensity = 13 + Math.sin(nowSec * 9) * 3.5 + Math.cos(nowSec * 17) * 1.5;
+    furnace.fireLight.intensity = 9 + Math.sin(nowSec * 9) * 2.5 + Math.cos(nowSec * 17) * 1.5;
     furnace.fireMat.emissiveIntensity = 1.7 + Math.sin(nowSec * 8) * 0.4;
     const fPulse = 1 + Math.sin(nowSec * 9) * 0.08;
     furnace.mouthHalo.scale.set(2.3 * fPulse, 2.3 * fPulse, 1);
@@ -3643,9 +3604,11 @@ function tick(dt) {
         }
         state.money += payout;
         addEarned(payout);
+        life.payout();
         countScrap(item);
+        goals.event('scrap', { item, via: 'press' });
         const isBtc = !!(item && item.bitcoin);
-        popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
+        feel.money(new THREE.Vector3(press.x, 1.45, press.z), payout, isBtc ? 'bitcoin' : 'press');
         pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
         playPayoutSound(isBtc ? 'bitcoin' : 'normal');
         if (isBtc) addShake(0.12);
@@ -3667,24 +3630,25 @@ function tick(dt) {
     if (!state[slot.cKey]) {
       if (ownQ.length) {
         state[slot.cKey] = ownQ.shift();
-        state[slot.bKey] = pieceTime;
-        playShredSound();
+        state[slot.bKey] = pieceTime / cutFx(state[slot.cKey]).speed;
+        playShredSound(state[slot.cKey]);
       } else if (activeShredders >= 2 && otherQ.length) {
         state[slot.cKey] = otherQ.shift();
-        state[slot.bKey] = pieceTime;
-        playShredSound();
+        state[slot.bKey] = pieceTime / cutFx(state[slot.cKey]).speed;
+        playShredSound(state[slot.cKey]);
       }
     }
     if (state[slot.cKey]) {
       state[slot.bKey] -= dt;
-      sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015;
+      sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015 * cutFx(state[slot.cKey]).shake;
       sh.statusLight.material.emissive.setHex(0xff3300);
       sh.machineGlow.intensity = 14 + Math.sin(performance.now() * 0.03 + si) * 4;
-      if (Math.random() < 0.7) sparks.burst(sh.x, sh.h + 0.6, sh.z, 1, 2.4, 0.55, 0xffb347);
+      feel.grind(sh, state[slot.cKey], materialOf(state[slot.cKey]), dt);
       sh.rollers[0].rotation.x += dt * 6; sh.rollers[1].rotation.x -= dt * 6;
       if (state[slot.bKey] <= 0) {
         const item = state[slot.cKey];
-        let val = Math.round(itemBaseValue(item) * stat('valueMult'));
+        let val = Math.round(itemBaseValue(item) * stat('valueMult') * bladeValueMult() * cutFx(item).value);
+        wearBlade(item);
         let isCrit = false;
         if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
           val *= 2;
@@ -3692,6 +3656,7 @@ function tick(dt) {
         }
         if (state.combo > 0 && stat('comboBonus') > 0) state.comboTimer = Math.max(state.comboTimer, 5.0);
         countScrap(item);
+        goals.event('scrap', { item, via: 'shred' });
         const g = makeProduct(itemProduct(item), { crit: isCrit, shiny: !!(item && item.shiny), bitcoin: !!(item && item.bitcoin) });
         g.position.set(sh.x, 0.62, sh.beltZ0 + 0.5);
         g.userData.value = val;
@@ -3701,7 +3666,7 @@ function tick(dt) {
         scene.add(g);
         state[slot.beltKey].push(g);
         state[slot.cKey] = null;
-        playShredSound();
+        playShredSound(item, 0.7);
         const shDist = Math.hypot(player.x - sh.x, player.z - sh.z);
         if (shDist < 9) addShake(0.018 * (1 - shDist / 9));
         if (isCrit) {
@@ -3751,8 +3716,8 @@ function tick(dt) {
         }
         state.money += payout;
         addEarned(payout);
-        const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
-        popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
+        life.payout();
+        feel.money(g.position, payout, g.userData.bitcoin ? 'bitcoin' : g.userData.crit ? 'crit' : 'normal');
         if (g.userData.bitcoin) {
           pushMoneyFeed(`+$${payout}`, 'normal');
           pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
@@ -3775,8 +3740,12 @@ function tick(dt) {
     }
   }
 
-  shaft.material.opacity = 0.14 * state.gateOpen;
+  shaft.material.opacity = state.gateOpen;
+  look.update(dt, state, progress.stats);
+  life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
+  areas.update(dt, player);
   vacParticles.update(dt);
+  feel.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
 
   // Aufzug: Türen, Lampe, Einsteigen, Fahrt
@@ -3798,14 +3767,15 @@ function tick(dt) {
   updateMilestoneHud();
 
   // HUD
-  $('money').textContent = '$' + state.money.toLocaleString('de-DE');
+  feel.showMoney(state.money, dt);
   if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
     $('combo').hidden = false;
     $('combo').textContent = 'KOMBO x' + state.combo + ' (+' + Math.round(state.combo * stat('comboBonus') * 100) + '%)';
   } else {
     $('combo').hidden = true;
   }
-  $('clock').textContent = fmtClock(stat('dayLength') - state.time);
+  const arrived = state.nextDelivery - (state.announceLeft > 0 ? 1 : 0);
+  $('clock').textContent = state.phase === 'day' ? `📦 ${arrived}/${state.deliveryTimes.length}` : '🛗 AUFZUG';
   $('day-num').textContent = 'TAG ' + state.day;
   const slots = bucketSlots();
   $('bcount').textContent = slots + '/' + stat('slots');
@@ -3817,13 +3787,15 @@ function tick(dt) {
   $('hint').textContent = !tg
     ? (nearPit && state.bucket.length
       ? '[E / LMB] In Schacht werfen'
-      : (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
+      : areas.gateHint(player) || (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
     : tg.kind === 'scrap'
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
       : tg.kind === 'pit'
         ? (state.bucket.length
           ? '[E / LMB] In Schacht werfen'
           : 'Abgabe-Schacht – erst Schrott sammeln')
+        : tg.kind === 'area'
+          ? areas.hintFor(tg.area, state.bucket, hasVac)
         : tg.kind === 'press'
           ? (state.bucket.length
             ? (hasVac ? `Linksklick halten: in Presse schießen (+${pressPct}%)` : 'Klick: Eimer in Hydraulik-Presse kippen')
@@ -3831,6 +3803,10 @@ function tick(dt) {
           : state.bucket.length
             ? (hasVac ? 'Linksklick halten: Schrott einschießen' : 'Klick: Eimer in den Schredder kippen')
             : 'Schredder – erst Schrott sammeln';
+  if (tg && tg.kind !== 'scrap' && tg.kind !== 'press') {
+    $('hint').textContent += ` · Messer ${Math.round(bladeLevel() * 100)} %`;
+  }
+  cutUi.update(player, $('hint'));
 }
 
 // ---------- Skilltree und nächster Tag ----------
@@ -3840,14 +3816,16 @@ function settlePending() {
   const valMult = stat('valueMult') || 1;
   const pressMult = 1.25 + Math.max(0, stat('pressBonus') || 0);
   const v = (item) => Math.round(itemBaseValue(item) * valMult);
+  const vb = (item) => Math.round(v(item) * bladeValueMult() * cutFx(item).value); // Schredder-Teile: Messer-Zustand zählt
   let sum = 0;
   for (const item of [...state.queue, ...state.queue2, state.current, state.current2, ...state.pressQueue, state.pressCurrent, ...crane.carrying]) {
     if (item) recordScrap(item);
+    if (item) goals.event('scrap', { item, via: item === state.pressCurrent || state.pressQueue.includes(item) ? 'press' : 'shred' });
   }
-  for (const item of state.queue) sum += v(item);
-  for (const item of state.queue2) sum += v(item);
-  if (state.current) sum += v(state.current);
-  if (state.current2) sum += v(state.current2);
+  for (const item of state.queue) sum += vb(item);
+  for (const item of state.queue2) sum += vb(item);
+  if (state.current) sum += vb(state.current);
+  if (state.current2) sum += vb(state.current2);
   for (const item of state.pressQueue) sum += Math.round(v(item) * pressMult);
   if (state.pressCurrent) sum += Math.round(v(state.pressCurrent) * pressMult);
   for (const item of crane.carrying) sum += v(item);
@@ -3863,6 +3841,7 @@ function openTree() {
   mouseDown = false;
   updateVacuumAudio(false);
   settlePending();
+  goals.event('day-end');
   const rate = stat('interestRate');
   if (rate > 0) {
     const interest = Math.round(state.money * rate);
@@ -3882,10 +3861,16 @@ function openTree() {
   $('fade').style.opacity = 0;
   showTree({ earned, gained, dayDone }, {
     onNext: nextDay,
-    onBought() {          // Alle Punkte ausgegeben = fertig gelevelt: nächster Tag startet von selbst
+    onBought() {          // Nichts mehr kaufbar = fertig gelevelt: nächster Tag startet von selbst
+      state.money = progress.money; // Maschinen kosten Geld
       updateMilestoneHud(true);
       clearTimeout(autoNext);
-      if (progress.points === 0) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
+      if (!anyBuyable() && !sharpenCost()) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
+    },
+    onSharpen() {
+      state.money = progress.money;
+      clearTimeout(autoNext);
+      updateMilestoneHud(true);
     },
     onPrestige() {
       clearTimeout(autoNext);
@@ -3944,6 +3929,8 @@ function nextDay() {
   } else {
     banner('Tag ' + state.day + ' beginnt', 3);
   }
+  const news = areas.takeNews();
+  if (news) { banner(news.banner, 6); pushMoneyFeed(news.feed, 'event'); }
   try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
   setTimeout(() => { if (!document.pointerLockElement && state.phase === 'day' && !isSaveModalOpen()) $('overlay').style.display = 'flex'; }, 400);
 }
@@ -3978,8 +3965,17 @@ window.__game = {
   step(dt = 0.05, n = 1) { for (let i = 0; i < n; i++) tick(dt); renderFrame(); },
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
+  life,
+  hallLook: look,
+  areas,
+  makeScrap, awardPitScrap, blocked, tick, renderFrame, camera, scene,
   lookTarget,
   pushMoneyFeed,
+  feel, sfx, initAudio,
+  get audio() { return audio; },
+  setFire(v) { mouseDown = Boolean(v); }, // Test: linke Maustaste halten
+  goals,
+  cutting, cutUi,
 };
 
 if (params.get('tree') === '1') {
@@ -4014,7 +4010,7 @@ if (params.get('tree') === '1') {
   // Demo: leichter Blick nach unten vom Start, damit der Abgabe-Schacht eindrucksvoll im Bild steht
   player.pitch = -0.14;
   // Zusätzlicher satter Schrott-Haufen direkt in der Lieferzone
-  const demoTypes = ['blech', 'motor', 'elektronik'];
+  const demoTypes = scrapTypes.filter((t) => scrapUnlocked(t, activeTier()));
   for (let i = 0; i < 24; i++) {
     const isBtc = i === 3 || i === 17;
     const isShiny = !isBtc && (i % 6 === 0);

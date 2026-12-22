@@ -1,6 +1,6 @@
 # SESSION-STATE – SCHROTTWERK (`scrap-inc`)
 
-**Stand:** 2026-12-20 | **Letzte Code-Commits:** `b7a9a6a` (Balance), `ba36397` (Erfolge) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
+**Stand:** 2026-12-22 | **Letzte Code-Commits:** `b7a9a6a` (Balance), `ba36397` (Erfolge) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
 **Test-URLs:** `/` (Start), `/?demo=1` (alle Maschinen + Schrott), `/?tree=1` (Skilltree), `/?demo=1&tier=2` (Prestige-Theme)
 
 ---
@@ -17,7 +17,7 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=15`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=20`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -26,13 +26,31 @@
   - Nicht geändert (ohne Spieltest nicht belegbar): Sauger-Tempo, Event-Häufigkeit (jeden Tag ab Tag 2), Skill-Kosten.
   - Auffällig, nicht geändert: Schredder-Tempo-Skills bringen kaum Geld, weil `settlePending` die Warteschlange am Tagesende sofort auszahlt.
 
+- **Kein Tages-Timer mehr (2026-12-20, Pauls Spieltest):** Lieferungen kommen ab `day.firstDeliverySec` (6 s) im Abstand `day.deliveryGapSec` (25 s, Stat `deliveryGap`). Sobald die letzte Lieferung gelandet ist, endet der Tag und der Aufzug öffnet. Liegengebliebener Schrott verfällt wie vorher. HUD zeigt statt Uhr `📦 x/y`, danach `🛗 AUFZUG`. Umgebaut (IDs gleich): `g3` „Längerer Tag“ → „Express-Lieferung“ (−15 % Abstand pro Stufe), `x4` „Reststrom-Akku“ → Schredder 10 % schneller. „Schnellster Tag“ (`clearSec`) unverändert.
+- **Geld hat einen Zweck + Prestige-Sperre (2026-12-21, Pauls Wahl „Maschinen-Shop + Verschleiß“):**
+  - Maschinen-Knoten kosten Geld statt Punkte (`price`/`priceStep` in `config.js`): `b7` $1.000, `g5` $2.000, `g8` $3.500, `r7` $5.000, `g11` $12.000, `g9` $10.000 (+$8.000), `g17` $40.000. Kauf im Skilltree, `progress.money` wird bezahlt, `main.js` übernimmt per `onBought` in `state.money`.
+  - Verschleiß (`CONFIG.wear`, `progress.blade` 0–1, optionales Save-Feld `blade`): jedes Teil in Schredder oder Schacht kostet 0,5 % Schärfe. Stumpf = bis −50 % Geld pro Teil und halbes Schredder-Tempo. Ab 35 % Warnung. Nachschleifen im Skilltree (Knopf „🔧 MESSER SCHLEIFEN“), Preis = Stumpfheit × $400 × Verkaufswert-Multiplikator. Prestige macht die Messer wieder scharf.
+  - Prestige-Sperre (`tier` am Knoten): Knoten mit Punkte-Kosten 5–6 erst ab Werk-Stufe 2, ab 7 erst ab Werk-Stufe 3 (17 von 76 Knoten, Schloss-Badge `🔒2`/`🔒3`). Hinweis: Prestige setzt Geld, Skills und Maschinen zurück (`doPrestige`).
+  - Nächster Tag startet nur noch automatisch, wenn nichts mehr kaufbar ist und die Messer scharf sind.
+  - Nicht per Spieltest geprüft: Preise und Verschleißrate. Zum Tunen nur `config.js` ändern.
+
+- **Lebendige Halle (2026-12-21, Pauls Wunsch „nicht so stumpf“):** 4 neue Blender-Dateien + `life.js`. 3 Arbeiter-Roboter „Schrotti“ (winken, jubeln bei Geld, laufen, arbeiten), 2 große Fenster in der Nordwand mit Schrottplatz im Sonnenuntergang, 2 drehende Kräne, Rauch, Laster fährt bei Lieferung ans Tor und kippt ab, Decken-Förderer, 4 Lüfter, 4 Schrottberge, Sonnenstrahlen, bemalter Boden, bunte Dosen/Motoren (Farbdrehung pro Teil). Eingespart: Poster/Schilder in 1 Textur, Architektur und Bänder gebündelt.
+
+- **Look, Spielgefühl, Ziele, Schnittwerte, Abwechslung (2026-12-22, Pauls Auftrag mit 5 Referenzbildern):**
+  - Look nach „Can 'Em All“: orange/grün/creme Paneele, glänzende Fliesen, Tor mit Leuchtleiste, Grube mit Flammen und Schrottmeer, Tafel „SCHROTT HEUTE“. Tonemapping Neutral statt ACES. Sauger-Modell bewusst unverändert.
+  - Spielgefühl: Sog-Trichter, Funken je Material, Münz-Fontäne, Geldzahlen fliegen zur Geld-Karte, 18 neue Klänge.
+  - Tutorial (6 Schritte, T überspringt, `?tutorial=1`) und 2 bis 3 Tagesaufträge mit Bonus (Save-Feld `goals`).
+  - Drehzahl und Vorschub am Pult (F), je 5 Stufen, sofort sichtbarer Tipp, keine Formeln (Pauls Wunsch): optimal bis +35 % Geld, 25 % schneller, 40 % weniger Verschleiß; nie schlechter als vorher (Save-Feld `cut`).
+  - 5 neue Schrottarten (Reifen, Fass, Kabel ab Stufe 2, Akku ab 3, Turbine ab 4) und je ein Anbau mit Spezialmaschine (+60 % für „ihren“ Schrott).
+  - Nicht geprüft: echter Spieltest, Klang nach Gehör, Bildrate auf echter Grafikkarte, Optik ab Stufe 5. Gerechnet, nicht gespielt: Schnittwerte bringen ca. +13 % (nie eingestellt) bis +37 % (perfekt), Aufträge an Tag 1 ca. +30 %. Prestige kommt dadurch früher (`prestige.baseTarget` prüfen).
+
 ---
 
 ## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
-- **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (alle 20 GLBs + `favicon.svg` = 200).
+- **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (inkl. aller neuen GLBs).
 - **Performance (`renderer.info.render`):**
-  - Szenen-Pass (ohne Shadow-Update): **147 Draw Calls** (Ziel `< 150`), **63.852 Dreiecke**
-  - Inkl. Shadow-Pass: **198 Draw Calls**, **98.374 Dreiecke**
+  - Szenen-Pass (ohne Shadow-Update): **135 Draw Calls** am Startpunkt, Südost-Ecke 139, Stufe 4 Startpunkt 138, Anbauten 43 bis 50; ca. 144.000 Dreiecke
+  - Inkl. Shadow-Pass und Bloom: **200 bis 206 Draw Calls**
   - Mobil (`390×844`): **0 Fehler**, Schacht + Display sauber im Bild
 
 ---

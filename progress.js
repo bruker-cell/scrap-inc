@@ -1,5 +1,7 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
 import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
+import { cleanGoals } from './goals-logic.js';
+import { cleanCut } from './cutting.js';
 
 const KEY = 'schrottwerk-save-v1';
 const AUDIO_KEY = 'schrottwerk_audio_v1';
@@ -16,6 +18,9 @@ export const progress = {
   owned: new Set(['k0']), // Kompatibilität
   stats: emptyStats(),    // Lebenszeit-Statistik (bleibt bei Werk-Stufe)
   ach: [],                // freigeschaltete Erfolge (IDs)
+  blade: 1,               // Schärfe der Schneidwerkzeuge (1 = scharf, 0 = stumpf)
+  goals: cleanGoals(null), // Tagesaufträge, Zähler, Tutorial erledigt
+  cut: {},                // Schnittwerte pro Material: { blech: [n, f] } (bleibt bei Werk-Stufe)
 };
 
 function emptyStats() {
@@ -38,6 +43,11 @@ function cleanAch(raw) {
   return [...new Set(raw.filter((id) => typeof id === 'string' && ACHIEVEMENTS.some((a) => a.id === id)))];
 }
 
+function cleanBlade(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(1, Math.round(n * 1000) / 1000)) : 1;
+}
+
 function syncOwned() {
   progress.owned = new Set(Object.keys(progress.levels).filter((id) => progress.levels[id] > 0));
 }
@@ -54,6 +64,9 @@ function buildSnapshot() {
     levels: { ...progress.levels, k0: 1 },
     stats: cleanStats(progress.stats),
     ach: cleanAch(progress.ach),
+    blade: cleanBlade(progress.blade),
+    goals: cleanGoals(progress.goals),
+    cut: cleanCut(progress.cut, Object.keys(CONFIG.scrap)),
   };
 }
 
@@ -111,7 +124,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach) },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals), cut: cleanCut(d.cut, Object.keys(CONFIG.scrap)) },
   };
 }
 
@@ -124,6 +137,9 @@ function applyState(state) {
   progress.tierEarned = state.tierEarned;
   progress.stats = cleanStats(state.stats);
   progress.ach = cleanAch(state.ach);
+  progress.blade = cleanBlade(state.blade ?? 1);
+  progress.goals = cleanGoals(state.goals);
+  progress.cut = cleanCut(state.cut, Object.keys(CONFIG.scrap));
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -141,6 +157,16 @@ export function load() {
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(buildSnapshot()));
+  } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
+}
+
+/** Speichert nur die Schnittwerte in den vorhandenen Spielstand (mitten am Tag, ohne Geld und Tag anzufassen). */
+export function saveCut() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    const d = raw ? JSON.parse(raw) : { ...buildSnapshot(), money: 0, totalEarned: 0, tierEarned: 0 };
+    d.cut = cleanCut(progress.cut, Object.keys(CONFIG.scrap));
+    localStorage.setItem(KEY, JSON.stringify(d));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
 }
 
@@ -218,7 +244,7 @@ const base = () => ({
   valueMult: 1,
   deliveries: CONFIG.day.deliveries,
   pieces: CONFIG.day.piecesPerDelivery,
-  dayLength: CONFIG.day.lengthSec,
+  deliveryGap: CONFIG.day.deliveryGapSec,
   magnetRadius: 0,
   vacuumPower: 0,
   vacuumCone: 1,
@@ -272,6 +298,41 @@ export function isUnlocked(s) {
   return s.req.every((r) => levelOf(r) > 0);
 }
 
+/** Maschinen-Knoten kosten Geld statt Punkte. */
+export function isMoneyNode(s) {
+  return Number(s.price) > 0;
+}
+
+export function priceOf(s) {
+  return (s.price || 0) + levelOf(s.id) * (s.priceStep || 0);
+}
+
+/** Prestige-Sperre: Knoten mit tier > Werk-Stufe sind noch zu. */
+export function tierLocked(s) {
+  return (s.tier || 1) > (progress.tier || 1);
+}
+
+/** Preis fürs volle Nachschleifen (wächst mit dem Verkaufswert, damit es später nicht zu billig wird). */
+export function sharpenCost() {
+  const blunt = 1 - cleanBlade(progress.blade);
+  if (blunt < 0.005) return 0;
+  return Math.max(1, Math.ceil(blunt * (CONFIG.wear?.sharpenCost ?? 400) * Math.max(1, stat('valueMult'))));
+}
+
+export function sharpen() {
+  const cost = sharpenCost();
+  if (!cost || progress.money < cost) return false;
+  progress.money -= cost;
+  progress.blade = 1;
+  save();
+  return true;
+}
+
+/** Gibt es im Baum noch etwas, das man sich gerade leisten kann? */
+export function anyBuyable() {
+  return SKILLS.some((s) => canBuy(s.id));
+}
+
 function prestigeTargetForTier(tier) {
   const cfg = CONFIG.prestige || {};
   const baseTarget = Number.isFinite(cfg.baseTarget) ? cfg.baseTarget : 4000;
@@ -305,6 +366,8 @@ export function doPrestige() {
   progress.money = 0;
   progress.tierEarned = 0;
   progress.levels = { k0: 1 };
+  progress.blade = 1;
+  progress.goals.today = null;   // neue Werk-Stufe: neue Aufträge, Zähler bleiben
   progress.points = (progress.tier - 1) * startPts;
   syncOwned();
   save();
@@ -324,15 +387,19 @@ export function getNextMilestone(prog = progress) {
   const levels = p && typeof p.levels === 'object' && p.levels ? p.levels : {};
   const owned = p && p.owned instanceof Set ? p.owned : null;
   const pts = Math.max(0, Number(p?.points) || 0);
+  const cash = Math.max(0, Number(p?.money) || 0);
+  const tierNow = Math.max(1, Math.floor(Number(p?.tier) || 1));
 
   for (const id of MILESTONE_ORDER) {
     const s = SKILLS.find((k) => k.id === id);
     if (!s) continue;
     const isBought = (Number(levels[id]) || 0) > 0 || (owned ? owned.has(id) : false);
-    if (!isBought) {
-      const cost = Math.max(0, Number(s.cost) || 0);
-      const remaining = Math.max(0, cost - pts);
-      const pct = cost > 0 ? Math.max(0, Math.min(100, Math.round((pts / cost) * 100))) : 100;
+    if (!isBought && (s.tier || 1) <= tierNow) {
+      const money = Number(s.price) > 0;
+      const cost = Math.max(0, Number(money ? s.price : s.cost) || 0);
+      const have = money ? cash : pts;
+      const remaining = Math.max(0, cost - have);
+      const pct = cost > 0 ? Math.max(0, Math.min(100, Math.round((have / cost) * 100))) : 100;
       return {
         id: s.id,
         name: s.name,
@@ -340,7 +407,7 @@ export function getNextMilestone(prog = progress) {
         cost,
         remaining,
         pct,
-        unit: 'Pkt',
+        unit: money ? '$' : 'Pkt',
       };
     }
   }
@@ -427,13 +494,15 @@ export function canBuy(id) {
   const s = SKILLS.find((k) => k.id === id);
   if (!s) return false;
   const lvl = levelOf(id);
-  return lvl < maxLevelOf(s) && progress.points >= costOf(s) && isUnlocked(s);
+  if (lvl >= maxLevelOf(s) || !isUnlocked(s) || tierLocked(s)) return false;
+  return isMoneyNode(s) ? progress.money >= priceOf(s) : progress.points >= costOf(s);
 }
 
 export function buy(id) {
   if (!canBuy(id)) return false;
   const s = SKILLS.find((k) => k.id === id);
-  progress.points -= costOf(s);
+  if (isMoneyNode(s)) progress.money -= priceOf(s);
+  else progress.points -= costOf(s);
   progress.levels[id] = levelOf(id) + 1;
   syncOwned();
   save();

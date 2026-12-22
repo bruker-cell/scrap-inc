@@ -76,8 +76,8 @@ function heightToNormalCanvas(heightCanvas, strength = 2.2) {
 
 // ---------- Render-Look ----------
 export function setupLook(renderer, scene) {
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMapping = THREE.NeutralToneMapping;         // hält satte Farben satt (ACES hat sie ausgewaschen)
+  renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   // Kleine selbstgebaute Umgebung, damit Metall satt spiegelt
   const pm = new THREE.PMREMGenerator(renderer);
@@ -95,6 +95,61 @@ export function setupLook(renderer, scene) {
   scene.environmentIntensity = Math.max(CONFIG.graphics.envIntensity, 0.85);
   scene.fog = new THREE.Fog(0xe88a45, 30, 112);
   pm.dispose();
+}
+
+// ---------- Spiegelung für Boden & Wände: vorgerechnete Mini-Halle, im Shader auf die echte Raumgröße projiziert ----------
+const interiorMats = [];
+const ENV_EYE = 2.6;
+export function applyInteriorEnv(material, ROOM, intensity = 0.9) {
+  interiorMats.push(material);
+  material.envMapIntensity = intensity;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRoomPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoomPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
+      'vec4 envMapColor = textureLod( envMap, envMapRotation * reflectVec,',
+      `vec3 bMax = (vec3(${ROOM.x.toFixed(1)}, ${ROOM.h.toFixed(1)}, ${ROOM.z.toFixed(1)}) - vRoomPos) / reflectVec;
+       vec3 bMin = (vec3(-${ROOM.x.toFixed(1)}, 0.0, -${ROOM.z.toFixed(1)}) - vRoomPos) / reflectVec;
+       vec3 bFar = max(bMax, bMin);
+       reflectVec = normalize(vRoomPos + reflectVec * max(0.05, min(min(bFar.x, bFar.y), bFar.z)) - vec3(0.0, ${ENV_EYE.toFixed(1)}, 0.0));
+       vec4 envMapColor = textureLod( envMap, envMapRotation * reflectVec,`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRoomPos;')
+      .replace('#include <envmap_physical_pars_fragment>', chunk);
+  };
+  material.customProgramCacheKey = () => 'interiorEnv_v1';
+  return material;
+}
+let interiorTarget = null, interiorKey = '';
+export function updateInteriorEnv(renderer, ROOM, theme) {
+  const key = `${theme.name}_${interiorMats.length}`;
+  if (!interiorMats.length || key === interiorKey) return;               // nur beim Wechsel der Werk-Stufe neu rechnen
+  interiorKey = key;
+  const env = new THREE.Scene(), y0 = -ENV_EYE;
+  const part = (c, k, w, h, d, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k) }));
+    m.position.set(x, y + y0, z); env.add(m);
+  };
+  part(0xf3e3c4, 0.62, 26, 0.2, 32, 0, -0.1, 0);                       // Boden
+  part(0xdfe6ec, 0.5, 26, 0.2, 32, 0, ROOM.h + 0.1, 0);                // Decke
+  for (const [c, a, b] of [[theme.lower, 0, 2], [theme.cream, 2, 3.1], [theme.upper, 3.1, 7.2], [theme.top, 7.2, 10]]) {
+    for (const s of [-1, 1]) {
+      part(c, 0.62, 0.2, b - a, 30, s * (ROOM.x + 0.1), (a + b) / 2, 0);
+      part(c, 0.62, 24, b - a, 0.2, 0, (a + b) / 2, s * (ROOM.z + 0.1));
+    }
+  }
+  for (const z of [-10, 0, 10]) part(0xffffff, 7, 20, 0.1, 0.8, 0, ROOM.h - 0.05, z);   // Lichtbänder
+  part(theme.bg, 1.5, 6, 4.4, 0.1, 0, 2.2, -ROOM.z + 0.05);            // Tor
+  for (const s of [-1, 1]) part(theme.bg, 1.9, 6.3, 3.8, 0.1, s * 7.5, 5.1, -ROOM.z + 0.05);   // Fenster
+  part(0x2f7fd0, 0.5, 3, 2.4, 3, 8.5, 1.2, -2); part(0x2f7fd0, 0.5, 3, 2.4, 3, 8.5, 1.2, -7.5); part(0xf27d1a, 0.6, 2, 3, 2.6, 10.4, 1.5, 2.2);
+  part(0x2f7fd0, 0.5, 2.6, 3.4, 1.2, -8.5, 1.7, -7);
+  const pm = new THREE.PMREMGenerator(renderer), next = pm.fromScene(env, 0.01, 0.1, 60);
+  pm.dispose();
+  for (const m of interiorMats) { m.envMap = next.texture; m.needsUpdate = true; }
+  interiorTarget?.dispose();
+  interiorTarget = next;
+  env.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
 }
 
 // ---------- Sauger-Ring- & Bloom-Feintuning (sattes Cyan unter ACESFilmic + Bloom) ----------
@@ -454,154 +509,97 @@ export function mergeStaticGroupByMaterial(group, options = {}) {
 }
 
 // ---------- Texturen ----------
-// Gemeinsame deterministische Ölflecken, damit Color-, Normal- und Roughness-Map deckungsgleich sind.
-const CONCRETE_OIL_SPOTS = [
-  { x: 96,  y: 112, r: 58 },
-  { x: 382, y: 88,  r: 46 },
-  { x: 194, y: 318, r: 74 },
-  { x: 428, y: 376, r: 62 },
-  { x: 64,  y: 432, r: 44 },
-  { x: 312, y: 198, r: 52 },
-  { x: 246, y: 454, r: 38 },
-];
-
-export function concreteTexture() {
-  const [c, g] = canvas(512, 512);
-  const r = makeSeededRand(4109);
-  g.fillStyle = '#6d7680'; g.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 9000; i++) {
-    g.fillStyle = `rgba(${r(0, 1) < 0.5 ? '0,0,0' : '255,255,255'},${r(0.02, 0.07)})`;
-    g.fillRect(r(0, 512), r(0, 512), r(1, 4), r(1, 4));
+const TILES = 4;                                   // Fliesen pro Texturkante
+/** Cremefarbene, glänzende Fliesen mit dunklen Fugen: Farbe, Normal-Map und Roughness (1 Textur = 4x4 Fliesen). */
+export function tileTextures() {
+  const S = 1024, q = S / TILES, r = makeSeededRand(4109);
+  const [c, g] = canvas(S, S), [hc, hg] = canvas(S / 2, S / 2), [rc, rg] = canvas(S / 2, S / 2);
+  g.fillStyle = '#6d6459'; g.fillRect(0, 0, S, S);                       // Fugen
+  hg.fillStyle = '#303030'; hg.fillRect(0, 0, S, S); rg.fillStyle = 'rgb(230,230,230)'; rg.fillRect(0, 0, S, S);
+  const tones = ['#f2e4c9', '#efe0c3', '#f5e9d1', '#ecdcbf'];
+  for (let y = 0; y < TILES; y++) for (let x = 0; x < TILES; x++) {
+    const X = x * q, Y = y * q, w = q - 5;
+    g.fillStyle = tones[Math.floor(r(0, 4))];
+    g.beginPath(); g.roundRect(X + 2.5, Y + 2.5, w, w, 7); g.fill();
+    const gr = g.createLinearGradient(X, Y, X + q, Y + q);
+    gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(1, 'rgba(140,95,50,0.08)');
+    g.fillStyle = gr; g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2; g.beginPath(); g.roundRect(X + 5, Y + 5, w - 5, w - 5, 6); g.stroke();
+    hg.fillStyle = '#b8b8b8'; hg.fillRect(X / 2 + 2, Y / 2 + 2, q / 2 - 4, q / 2 - 4); hg.fillStyle = '#d0d0d0'; hg.fillRect(X / 2 + 4, Y / 2 + 4, q / 2 - 8, q / 2 - 8);
+    const v = Math.round(r(36, 58)); rg.fillStyle = `rgb(${v},${v},${v})`; rg.fillRect(X / 2 + 2, Y / 2 + 2, q / 2 - 4, q / 2 - 4);
   }
-  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) { // Ölflecken
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(20,20,24,0.35)'); gr.addColorStop(1, 'rgba(20,20,24,0)');
-    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  for (let i = 0; i < 26; i++) {                                         // Wischspuren im Glanz
+    const x = r(0, S / 2), y = r(0, S / 2), R = r(20, 70), gr = rg.createRadialGradient(x, y, 0, x, y, R);
+    gr.addColorStop(0, 'rgba(120,120,120,0.35)'); gr.addColorStop(1, 'rgba(120,120,120,0)'); rg.fillStyle = gr; rg.fillRect(x - R, y - R, 2 * R, 2 * R);
   }
-  g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 4;
-  g.strokeRect(0, 0, 512, 512);
-  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
-  g.lineWidth = 2; g.stroke();
-  return tex(c);
+  const map = tex(c);
+  map.anisotropy = 8;
+  return { map, normalMap: dataTex(heightToNormalCanvas(hc, 1.2)), roughnessMap: dataTex(rc) };
 }
 
-let cachedConcreteNormal = null;
-/** Gecachte PBR-Normal-Map passend zum Beton-Kachelmuster in `concreteTexture()`. */
-export function concreteNormalTexture() {
-  if (cachedConcreteNormal) return cachedConcreteNormal;
-  const [hc, g] = canvas(512, 512);
-  const r = makeSeededRand(4109);
-  g.fillStyle = 'rgb(148,148,148)';
-  g.fillRect(0, 0, 512, 512);
-  // Feine Beton-Körnung & Poren
-  for (let i = 0; i < 9000; i++) {
-    const bright = r(0, 1) < 0.5 ? 116 : 178;
-    const alpha = r(0.08, 0.24);
-    g.fillStyle = `rgba(${bright},${bright},${bright},${alpha})`;
-    g.fillRect(r(0, 512), r(0, 512), r(1, 4), r(1, 4));
-  }
-  // Ölflecken glätten die Oberfläche leicht (wie dünner Ölfilm)
-  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) {
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(150,150,150,0.65)');
-    gr.addColorStop(1, 'rgba(150,150,150,0)');
-    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-  }
-  // Vertiefte Dehnungsfugen mit leichter Fase
-  g.strokeStyle = 'rgba(92,92,92,0.85)'; g.lineWidth = 8;
-  g.strokeRect(0, 0, 512, 512);
-  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
-  g.lineWidth = 6; g.stroke();
-  g.strokeStyle = 'rgb(28,28,28)'; g.lineWidth = 4;
-  g.strokeRect(0, 0, 512, 512);
-  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
-  g.lineWidth = 2.5; g.stroke();
-
-  cachedConcreteNormal = dataTex(heightToNormalCanvas(hc, 2.0), true);
-  return cachedConcreteNormal;
+/** Boden-Material: Fliesen + aufgemalte Zonen in einem Shader (kein eigener Draw Call für die Bemalung). */
+export function floorMaterial(ROOM) {
+  const maps = tileTextures(), paint = { value: floorPaintTexture(ROOM) };
+  for (const t of Object.values(maps)) t.repeat.set(ROOM.x * 2 / 6, ROOM.z * 2 / 6);   // Fliese = 1,5 m
+  const m = applyInteriorEnv(new THREE.MeshStandardMaterial({ ...maps, color: 0xc6c6c6, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 1, metalness: 0 }), ROOM, 1.25);
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.uniforms.uPaint = paint;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPaintUv;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvPaintUv = uv;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uPaint;\nvarying vec2 vPaintUv;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec4 paintCol = texture2D(uPaint, vPaintUv);
+        diffuseColor.rgb = mix(diffuseColor.rgb, paintCol.rgb * mix(1.0, dot(diffuseColor.rgb, vec3(0.4)), 0.6), paintCol.a);`);
+  };
+  m.customProgramCacheKey = () => 'interiorEnv_floor_v1';
+  return m;
 }
 
-let cachedConcreteRoughness = null;
-/** Gecachte PBR-Roughness-Map für den Betonboden (matte Platten, glänzende Ölflecken, staubige Fugen). */
-export function concreteRoughnessTexture() {
-  if (cachedConcreteRoughness) return cachedConcreteRoughness;
-  const [c, g] = canvas(512, 512);
-  const r = makeSeededRand(7723);
-  g.fillStyle = 'rgb(220,220,220)'; // ~0.86 matt
-  g.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 6000; i++) {
-    const v = Math.round(r(196, 238));
-    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    g.fillRect(r(0, 512), r(0, 512), r(2, 6), r(2, 6));
+/** Bodenbemalung für die ganze Halle: Zonen, Laufweg und Pfeile (transparent über den Fliesen). */
+export function floorPaintTexture(ROOM) {
+  const S = 64;                                   // Pixel pro Meter
+  const [c, g] = canvas(ROOM.x * 2 * S, ROOM.z * 2 * S);
+  const r = makeSeededRand(91);
+  const X = (x) => (x + ROOM.x) * S, Z = (z) => (z + ROOM.z) * S;
+  const rect = (x0, z0, x1, z1, rad = 0.35) => { g.beginPath(); g.roundRect(X(x0), Z(z0), (x1 - x0) * S, (z1 - z0) * S, rad * S); };
+  const zone = (x0, z0, x1, z1, fill, line, alpha = 1) => {
+    rect(x0, z0, x1, z1); g.globalAlpha = alpha; g.fillStyle = fill; g.fill(); g.globalAlpha = 1;
+    rect(x0 + 0.1, z0 + 0.1, x1 - 0.1, z1 - 0.1, 0.28); g.lineWidth = 0.13 * S; g.strokeStyle = line; g.stroke();
+  };
+  const hazard = (x0, z0, x1, z1) => {
+    g.save(); rect(x0, z0, x1, z1, 0.3); g.lineWidth = 0.34 * S; g.strokeStyle = '#ffc414'; g.stroke();
+    g.setLineDash([0.4 * S, 0.4 * S]); g.strokeStyle = '#1c222c'; g.stroke(); g.restore();
+  };
+  zone(6.3, -9.9, 11.8, 4.7, '#2f8fe6', '#ece8de', 0.8);        // Maschinen
+  zone(-11.8, -9.2, -6.3, -4.9, '#2f8fe6', '#ece8de', 0.8);     // Presse
+  zone(-11.9, -1.6, -3.3, 1.6, '#22b05a', '#ece8de', 0.92);     // Laufweg zum Aufzug
+  zone(-2.1, 6.4, 2.1, 10.6, '#f58220', '#ece3cf', 0.95);       // Startplatz
+  hazard(-3.9, -14.5, 3.9, -6.85);                              // Lieferzone
+  const chevron = (x, z, yaw, s, col) => {                      // Doppelpfeil, zeigt bei yaw 0 nach +x
+    g.save(); g.translate(X(x), Z(z)); g.rotate(-yaw); g.scale(s * S, s * S); g.lineCap = g.lineJoin = 'round';
+    for (const [w, k] of [[0.27, '#1c222c'], [0.17, col]]) for (const o of [-0.2, 0.2]) {
+      g.lineWidth = w; g.strokeStyle = k; g.beginPath(); g.moveTo(o - 0.17, -0.36); g.lineTo(o + 0.19, 0); g.lineTo(o - 0.17, 0.36); g.stroke();
+    }
+    g.restore();
+  };
+  const UP = Math.PI / 2;
+  chevron(0, 7.5, UP, 1.25, '#ece3cf'); chevron(0, 9.3, UP, 1.25, '#ece3cf');
+  chevron(0, 2.0, UP, 1, '#ffc414'); chevron(0, 3.7, UP, 1, '#ffc414'); chevron(0, -5.7, -UP, 0.8, '#ffc414');
+  for (const x of [-10, -7.6, -5.2]) chevron(x, 0, 0, 1, '#ece3cf');
+  for (const [x, z] of [[1.7, -8.4], [4.9, -4.6]]) chevron(x, z, -Math.PI / 4, 0.9, '#ffc414');
+  g.save(); g.translate(X(4.1), Z(-8.0)); g.rotate(Math.atan2(8, 6.5));
+  g.font = `900 ${0.5 * S}px "Trebuchet MS", Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#e8660c'; g.fillText('ZUM SCHREDDER', 0, 0); g.restore();
+  // Abgenutzte Farbe: wenige kleine Kratzer
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 500; i++) {
+    g.fillStyle = `rgba(0,0,0,${r(0.15, 0.5)})`;
+    g.fillRect(r(0, c.width), r(0, c.height), r(1, 9), r(1, 3));
   }
-  // Ölflecken sind deutlich glatter/glänzender (niedrige Roughness)
-  for (const { x, y, r: rad } of CONCRETE_OIL_SPOTS) {
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(64,64,64,0.92)');
-    gr.addColorStop(0.55, 'rgba(92,92,92,0.68)');
-    gr.addColorStop(1, 'rgba(220,220,220,0)');
-    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-  }
-  // Staubige, extra matte Fugen
-  g.strokeStyle = 'rgb(246,246,246)'; g.lineWidth = 5;
-  g.strokeRect(0, 0, 512, 512);
-  g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256);
-  g.lineWidth = 3; g.stroke();
-
-  cachedConcreteRoughness = dataTex(c, true);
-  return cachedConcreteRoughness;
-}
-
-const PANEL_RIVETS = [[16, 16], [240, 16], [16, 240], [240, 240], [128, 16], [128, 240]];
-
-// Helle Blech-Paneele mit Nähten und Nieten; wird über die Materialfarbe eingefärbt.
-export function panelTexture() {
-  const [c, g] = canvas(256, 256);
-  g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2500; i++) {
-    g.fillStyle = `rgba(0,0,0,${rand(0.01, 0.05)})`;
-    g.fillRect(rand(0, 256), rand(0, 256), rand(1, 3), rand(2, 9));
-  }
-  g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 5; g.strokeRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2; g.strokeRect(5, 5, 246, 246);
-  for (const [x, y] of PANEL_RIVETS) {
-    g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.arc(x + 1, y + 1, 5, 0, 7); g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill();
-  }
-  return tex(c);
-}
-
-let cachedPanelNormal = null;
-/** Gecachte PBR-Normal-Map passend zu `panelTexture()` (Blech-Nähte, Fase und gewölbte Nieten). */
-export function panelNormalTexture() {
-  if (cachedPanelNormal) return cachedPanelNormal;
-  const [hc, g] = canvas(256, 256);
-  const r = makeSeededRand(9127);
-  g.fillStyle = 'rgb(142,142,142)';
-  g.fillRect(0, 0, 256, 256);
-  // Dezente gebürstete Blech-Struktur
-  for (let i = 0; i < 1600; i++) {
-    const v = r(0, 1) < 0.5 ? 132 : 152;
-    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    g.fillRect(r(0, 256), r(0, 256), r(1, 2.5), r(3, 11));
-  }
-  // Tief eingeschnittene Paneel-Naht + leicht angehobene Innenkante
-  g.strokeStyle = 'rgb(176,176,176)'; g.lineWidth = 4; g.strokeRect(6, 6, 244, 244);
-  g.strokeStyle = 'rgb(88,88,88)'; g.lineWidth = 8; g.strokeRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgb(20,20,20)'; g.lineWidth = 4; g.strokeRect(0, 0, 256, 256);
-  // Gewölbte Nieten-Kuppeln an den exakten Positionen von panelTexture()
-  for (const [x, y] of PANEL_RIVETS) {
-    g.fillStyle = 'rgb(98,98,98)';
-    g.beginPath(); g.arc(x, y, 6.2, 0, Math.PI * 2); g.fill();
-    const gr = g.createRadialGradient(x, y, 0.5, x, y, 5.2);
-    gr.addColorStop(0, 'rgb(252,252,252)');
-    gr.addColorStop(0.65, 'rgb(206,206,206)');
-    gr.addColorStop(1, 'rgb(142,142,142)');
-    g.fillStyle = gr;
-    g.beginPath(); g.arc(x, y, 5.2, 0, Math.PI * 2); g.fill();
-  }
-  cachedPanelNormal = dataTex(heightToNormalCanvas(hc, 2.4), true);
-  return cachedPanelNormal;
+  const t = tex(c, false);
+  t.anisotropy = 8;
+  return t;
 }
 
 // ---------- Stilisierter Rim-Light- & Outline-Helfer ----------
@@ -664,6 +662,23 @@ export function applyStylizedRim(material, { color = 0xfff2cc, strength = 0.28, 
   return material;
 }
 
+/** Dreht den Farbton pro Instanz (Attribut `aHue`, Radiant). Graue Teile wie Deckel bleiben grau. */
+export function applyInstanceHue(material) {
+  const prev = material.onBeforeCompile.bind(material), prevKey = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aHue;\nvarying float vHue;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHue = aHue;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vHue;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 k = vec3(0.57735); float c = cos(vHue);
+          diffuseColor.rgb = max(vec3(0.0), diffuseColor.rgb * c + cross(k, diffuseColor.rgb) * sin(vHue) + k * dot(k, diffuseColor.rgb) * (1.0 - c)); }`);
+  };
+  material.customProgramCacheKey = () => `${prevKey()}_hue_v1`;
+}
+
 const outlineMatCache = new Map();
 /**
  * Hängt eine dünne `THREE.BackSide`-Kontur an ein (glattes/gebeveltes) Mesh.
@@ -708,6 +723,37 @@ function crateTexture() {
   return tex(c, false);
 }
 
+/** Legt alle Poster und Schilder in eine Textur und ein Mesh (1 Draw Call statt 9). */
+export function batchSigns(scene) {
+  const list = scene.children.filter((o) => o.isMesh && o.material.userData.sign);
+  const [c, g] = canvas(2048, 1024);
+  const pos = [], uv = [], v = new THREE.Vector3();
+  let x = 0, y = 0, row = 0;
+  for (const m of list) {
+    const img = m.material.map.image;
+    const w = Math.min(img.width, 1000), h = Math.round(img.height * w / img.width);
+    if (x + w > 2048) { x = 0; y += row + 4; row = 0; }
+    g.drawImage(img, x, y, w, h);
+    m.updateMatrixWorld();
+    const q = m.geometry;
+    for (const i of q.index.array) {
+      v.fromBufferAttribute(q.attributes.position, i).applyMatrix4(m.matrixWorld);
+      pos.push(v.x, v.y, v.z);
+      uv.push((x + 1 + q.attributes.uv.getX(i) * (w - 2)) / 2048, 1 - (y + 1 + (1 - q.attributes.uv.getY(i)) * (h - 2)) / 1024);
+    }
+    x += w + 4; row = Math.max(row, h);
+    scene.remove(m);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  const t = tex(c, false);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.22 }));
+  mesh.name = 'signAtlas';
+  scene.add(mesh);
+}
+
 function signMaterial(text, w, h, bg = '#1b1b1b', fg = '#ffb02e') {
   const [c, g] = canvas(Math.round(w * 128), Math.round(h * 128));
   g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
@@ -716,7 +762,7 @@ function signMaterial(text, w, h, bg = '#1b1b1b', fg = '#ffb02e') {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, c.width / 2, c.height / 2 + 4);
   const t = tex(c, false);
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 });
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, userData: { sign: true } });
 }
 
 function posterMaterial(drawFn) {
@@ -729,7 +775,7 @@ function posterMaterial(drawFn) {
     g.fillStyle = '#181b20'; g.beginPath(); g.arc(rx, ry, 6, 0, Math.PI * 2); g.fill();
   }
   const t = tex(c, false);
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14 });
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14, userData: { sign: true } });
 }
 
 function drawGear(g, cx, cy, r, teeth, fill, hole) {
@@ -748,59 +794,6 @@ function drawGear(g, cx, cy, r, teeth, fill, hole) {
   g.fillStyle = hole;
   g.beginPath(); g.arc(0, 0, r * 0.38, 0, Math.PI * 2); g.fill();
   g.restore();
-}
-
-function zoneDecal() {
-  const [c, g] = canvas(256, 256);
-  g.clearRect(0, 0, 256, 256);
-  g.strokeStyle = '#f5c518'; g.lineWidth = 14; g.setLineDash([36, 20]);
-  g.strokeRect(10, 10, 236, 236);
-  return tex(c, false);
-}
-
-let cachedFloorRouteTex = null;
-function floorRouteLabelTexture() {
-  if (cachedFloorRouteTex) return cachedFloorRouteTex;
-  const [c, g] = canvas(512, 128);
-  g.clearRect(0, 0, 512, 128);
-  // Dezenter gestrichelter Industriestreifen oben & unten
-  g.fillStyle = 'rgba(245, 197, 24, 0.78)';
-  g.fillRect(18, 12, 476, 8);
-  g.fillRect(18, 108, 476, 8);
-  // Schablonen-Text "LIEFERZONE → SCHREDDER"
-  g.font = '900 36px "Trebuchet MS", Arial, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillStyle = 'rgba(20, 22, 26, 0.42)';
-  g.fillText('LIEFERZONE  →  SCHREDDER', 258, 67);
-  g.fillStyle = 'rgba(245, 197, 24, 0.90)';
-  g.fillText('LIEFERZONE  →  SCHREDDER', 256, 65);
-  cachedFloorRouteTex = tex(c, false);
-  return cachedFloorRouteTex;
-}
-
-let cachedFloorChevronTex = null;
-function floorChevronTexture() {
-  if (cachedFloorChevronTex) return cachedFloorChevronTex;
-  const [c, g] = canvas(128, 128);
-  g.clearRect(0, 0, 128, 128);
-  // Doppelter gelber Boden-Pfeil (zeigt nach +X im Canvas)
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  for (const ox of [-22, 22]) {
-    g.strokeStyle = 'rgba(20, 22, 26, 0.35)';
-    g.lineWidth = 22;
-    g.beginPath();
-    g.moveTo(46 + ox, 24); g.lineTo(86 + ox, 64); g.lineTo(46 + ox, 104);
-    g.stroke();
-    g.strokeStyle = 'rgba(245, 197, 24, 0.88)';
-    g.lineWidth = 14;
-    g.beginPath();
-    g.moveTo(46 + ox, 24); g.lineTo(86 + ox, 64); g.lineTo(46 + ox, 104);
-    g.stroke();
-  }
-  cachedFloorChevronTex = tex(c, false);
-  return cachedFloorChevronTex;
 }
 
 // ---------- Phase-1 Optik-Helfer (geteilte Texturen/Geometrien, niedrige Draw-Calls) ----------
@@ -859,8 +852,8 @@ const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
 const shadowMatCache = new Map();
 
 /** Platziert einen weichen Kontakt-Schatten knapp über dem Boden (geteilte Textur & Geometrie). */
-export function addContactShadow(scene, x, z, w, d, opacity = 0.38) {
-  const op = Number.isFinite(opacity) ? opacity : 0.38;
+export function addContactShadow(scene, x, z, w, d) {
+  const op = 0.4;                                  // eine Stufe = 1 Draw Call für alle Boden-Schatten
   const key = op.toFixed(2);
   let mat = shadowMatCache.get(key);
   if (!mat) {
@@ -954,7 +947,7 @@ export function conveyorBeltTexture() {
 
 // ---------- Deko ----------
 // Liefert Kollisionsrechtecke der Deko zurück.
-export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
+export function buildProps(scene, { ROOM, GATE, EL }) {
   const colliders = [];
   const add = (m, shadow = true) => { m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
   const staticArchGroup = new THREE.Group();
@@ -972,7 +965,7 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
   };
   // Ostwand & Südwand
   trim(trimT, ROOM.z * 2, ROOM.x - trimT / 2, 0);
-  trim(ROOM.x * 2, trimT, 0, ROOM.z - trimT / 2);
+  for (const sx of [-1, 1]) trim(ROOM.x - 2.3, trimT, sx * (ROOM.x + 2.3) / 2, ROOM.z - trimT / 2);   // Tor zum Anbau freilassen
   // Westwand (Aufzug freilassen)
   const westSeg = ROOM.z - EL.w / 2;
   for (const sz of [-1, 1]) trim(trimT, westSeg, -ROOM.x + trimT / 2, sz * (EL.w / 2 + westSeg / 2));
@@ -1092,7 +1085,7 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
   hPipe(ROOM.x * 2 - 1.6, 0, ROOM.h - 0.55, 7.2, 'x');
 
   // Deckenträger und Hängelampen
-  const beamMat = mat(0x2b2f36, 0.7, 0.4);
+  const beamMat = mat(0x46566f, 0.6, 0.2);
   const beamGeo = new THREE.BoxGeometry(ROOM.x * 2, 0.45, 0.45);
   for (const z of [-11, -3.5, 4, 11.5]) {
     const b = addArch(new THREE.Mesh(beamGeo, beamMat));
@@ -1270,137 +1263,18 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), signMaterial(text, w, h, bg, fg));
     m.position.set(x, y, z); m.rotation.y = ry; scene.add(m);
   };
-  sign('LIEFERUNG', 6, 1.2, 0, GATE.h + 1.5, -ROOM.z + 0.02, 0, '#1b1b1b', '#ffb02e');
+  sign('LIEFERUNG', 3.4, 0.5, 0, 4.98, -ROOM.z + 0.57, 0, '#1c222c', '#ffd21f');
   sign('AUFZUG', 3, 0.8, -ROOM.x + 0.02, EL.h + 1.4, 0, Math.PI / 2, '#1b1b1b', '#5fd16a');
   sign('SCHROTTWERK', 10, 1.8, 0, 6, ROOM.z - 0.02, Math.PI, '#0f3a22', '#ffb02e');
   sign('SCHREDDER', 3, 0.7, 11.95, 5, -2, -Math.PI / 2, '#1b1b1b', '#3aa0ff');
-  // Markierung der Lieferzone
-  const zone = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), new THREE.MeshBasicMaterial({ map: zoneDecal(), transparent: true, depthWrite: false }));
-  zone.rotation.x = -Math.PI / 2; zone.position.set(0, 0.015, -10.5);
-  scene.add(zone);
-
-  // ---------- Boden-Pfeil-Decals & gestrichelte Wege-Markierungen (geteilte Textur/Geometrie) ----------
-  const routeYaw = Math.atan2(-5.4, 5.4); // zeigt diagonal von Lieferzone (0,-10.5) Richtung Schredder (8.5,-2)
-  const routeLabel = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.4, 1.05),
-    new THREE.MeshBasicMaterial({
-      map: floorRouteLabelTexture(),
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    })
-  );
-  routeLabel.rotation.order = 'YXZ';
-  routeLabel.rotation.set(-Math.PI / 2, routeYaw, 0);
-  routeLabel.position.set(3.2, 0.016, -6.9);
-  scene.add(routeLabel);
-
-  const floorDummy = new THREE.Object3D();
-  floorDummy.rotation.order = 'YXZ';
-
-  const isOverPit = (px, pz, pad = 2.95) => {
-    if (!PIT) return false;
-    if (Math.hypot(px - PIT.x, pz - PIT.z) < pad) return true;
-    // Zähl-Säule neben dem Schacht (+3.10, +0.82)
-    if (Math.hypot(px - (PIT.x + 3.10), pz - (PIT.z + 0.82)) < 1.15) return true;
-    return false;
-  };
-
-  // Instanzierte Boden-Chevron-Pfeile (1 Draw-Call für alle Richtungs-Pfeile)
-  const chevronSpecs = [
-    { x: 1.5,  z: -8.6, yaw: routeYaw, s: 1.05 },
-    { x: 4.8,  z: -5.3, yaw: routeYaw, s: 1.05 },
-    { x: 6.1,  z: -3.6, yaw: Math.atan2(-1.6, 2.4), s: 1.05 },
-    { x: -7.8, z: -0.2, yaw: 0.08, s: 0.95 }, // Vom Aufzug Richtung Hallenmitte / Schredder
-    { x: -3.6, z: -0.7, yaw: 0.10, s: 0.95 },
-    { x: 1.6,  z: -1.3, yaw: 0.08, s: 0.95 },
-  ].filter((c) => !isOverPit(c.x, c.z, 3.0));
-  if (PIT) {
-    // 4 dezente gelbe Pfeile rund um den Abgabe-Schacht, die nach innen zeigen
-    const pitArrowAngles = [
-      Math.PI * 0.5,   // von Süden (Spieler-Start) nach Norden (-Z)
-      -Math.PI * 0.5,  // von Norden (Liefertor) nach Süden (+Z)
-      Math.PI,         // von Westen (Aufzug/Presse) nach Osten (+X)
-      Math.PI * 0.78,  // von Süd-Westen Richtung Mitte
-    ];
-    const arrowR = 3.22;
-    for (const a of pitArrowAngles) {
-      const ax = PIT.x + Math.cos(a) * arrowR;
-      const az = PIT.z + Math.sin(a) * arrowR;
-      if (Math.hypot(ax - (PIT.x + 3.10), az - (PIT.z + 0.82)) < 1.25) continue;
-      const dirX = PIT.x - ax;
-      const dirZ = PIT.z - az;
-      chevronSpecs.push({ x: ax, z: az, yaw: Math.atan2(-dirZ, dirX), s: 0.92 });
-    }
-  }
-  const chevronMat = new THREE.MeshBasicMaterial({
-    map: floorChevronTexture(),
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const chevronMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 1.15), chevronMat, chevronSpecs.length);
-  chevronSpecs.forEach(({ x, z, yaw, s }, i) => {
-    floorDummy.position.set(x, 0.016, z);
-    floorDummy.rotation.set(-Math.PI / 2, yaw, 0);
-    floorDummy.scale.set(s, s, 1);
-    floorDummy.updateMatrix();
-    chevronMesh.setMatrixAt(i, floorDummy.matrix);
-  });
-  chevronMesh.instanceMatrix.needsUpdate = true;
-  chevronMesh.computeBoundingSphere();
-  scene.add(chevronMesh);
-
-  // Gestrichelte Wege-Markierungen auf dem Betonboden (1 Draw-Call für alle Striche)
-  const dashTransforms = [];
-  const pushDashedLine = (x0, z0, x1, z1, step = 1.35) => {
-    const dx = x1 - x0, dz = z1 - z0;
-    const dist = Math.hypot(dx, dz);
-    const count = Math.max(1, Math.floor(dist / step));
-    const yaw = Math.atan2(-dz, dx);
-    for (let i = 0; i < count; i++) {
-      const t = (i + 0.5) / count;
-      const px = x0 + dx * t;
-      const pz = z0 + dz * t;
-      if (isOverPit(px, pz, 2.95)) continue;
-      dashTransforms.push({ x: px, z: pz, yaw });
-    }
-  };
-  // Zwei parallele Leitlinien von der Lieferzone zum Schredder + Leitlinie vom Aufzug
-  pushDashedLine(2.6, -9.8, 6.9, -5.5, 1.35);
-  pushDashedLine(0.6, -7.8, 4.9, -3.5, 1.35);
-  pushDashedLine(-9.8, -1.4, 4.8, -2.6, 1.55);
-  pushDashedLine(-9.8, 1.2, 4.8, 0.0, 1.55);
-
-  const dashMat = new THREE.MeshBasicMaterial({
-    color: 0xf5c518,
-    transparent: true,
-    opacity: 0.62,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-  const dashMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.11), dashMat, dashTransforms.length);
-  dashTransforms.forEach(({ x, z, yaw }, i) => {
-    floorDummy.position.set(x, 0.014, z);
-    floorDummy.rotation.set(-Math.PI / 2, yaw, 0);
-    floorDummy.scale.set(1, 1, 1);
-    floorDummy.updateMatrix();
-    dashMesh.setMatrixAt(i, floorDummy.matrix);
-  });
-  dashMesh.instanceMatrix.needsUpdate = true;
-  dashMesh.computeBoundingSphere();
-  scene.add(dashMesh);
-
   // ---------- Wand-Kabelkanäle & Stromkästen mit grünen/orangen Status-LEDs (InstancedMesh) ----------
   const instDummy = new THREE.Object3D();
   const buildInstancedBoxes = (matRef, entries, castShadow = false) => {
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), matRef, entries.length);
     im.castShadow = castShadow;
     im.receiveShadow = true;
-    entries.forEach(({ x, y, z, sx, sy, sz, ry = 0 }, i) => {
+    entries.forEach(({ x, y, z, sx, sy, sz, ry = 0, color }, i) => {
+      if (color !== undefined) im.setColorAt(i, new THREE.Color(color));
       instDummy.position.set(x, y, z);
       instDummy.rotation.set(0, ry, 0);
       instDummy.scale.set(sx, sy, sz);
@@ -1413,23 +1287,7 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     return im;
   };
 
-  const conduitMat = mat(0x282e38, 0.55, 0.55);
-  const powerBoxMat = mat(0x3a424d, 0.48, 0.52);
-  const powerStripeMat = mat(0xf5b818, 0.42, 0.25);
-  const greenLedMat = new THREE.MeshStandardMaterial({
-    color: 0x52ff7f,
-    emissive: 0x22e658,
-    emissiveIntensity: 1.9,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
-  const orangeLedMat = new THREE.MeshStandardMaterial({
-    color: 0xffae3d,
-    emissive: 0xff7b00,
-    emissiveIntensity: 1.9,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  const ledMat = new THREE.MeshBasicMaterial();
 
   // 6 Wand-Stromkästen an freien Stellen unterhalb der Trennleiste (y = 1.55)
   const powerBoxes = [
@@ -1446,7 +1304,8 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     { x: ROOM.x - 0.07,  y: 2.26, z: 0, sx: 0.10, sy: 0.12, sz: ROOM.z * 2 - 2.0 },
     { x: -ROOM.x + 0.07, y: 2.26, z: -(EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
     { x: -ROOM.x + 0.07, y: 2.26, z:  (EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
-    { x: 0, y: 2.26, z: ROOM.z - 0.07, sx: ROOM.x * 2 - 2.0, sy: 0.12, sz: 0.10 },
+    { x: -6.65, y: 2.26, z: ROOM.z - 0.07, sx: 8.7, sy: 0.12, sz: 0.10 },
+    { x: 6.65, y: 2.26, z: ROOM.z - 0.07, sx: 8.7, sy: 0.12, sz: 0.10 },
     { x: (GATE.w / 2 + (ROOM.x - GATE.w / 2) / 2), y: 2.26, z: -ROOM.z + 0.07, sx: ROOM.x - GATE.w / 2 - 1.0, sy: 0.12, sz: 0.10 },
   ];
   const boxBodies = [];
@@ -1502,24 +1361,39 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     });
   }
 
-  buildInstancedBoxes(conduitMat, conduits, false);
-  buildInstancedBoxes(powerBoxMat, boxBodies, true);
-  buildInstancedBoxes(powerStripeMat, boxStripes, false);
-  buildInstancedBoxes(greenLedMat, greenLeds, false);
-  buildInstancedBoxes(orangeLedMat, orangeLeds, false);
+  const tint = (list, color) => list.map((e) => ({ ...e, color }));
+  for (const [list, color] of [[conduits, 0x3c4a60], [boxBodies, 0x4a5b75], [boxStripes, 0xffc414]]) {   // wird in main.js mit der Architektur gebündelt
+    const m = mat(color, 0.5, 0.2);
+    for (const e of list) {
+      const o = addArch(new THREE.Mesh(new THREE.BoxGeometry(e.sx, e.sy, e.sz), m), false);
+      o.position.set(e.x, e.y, e.z); o.rotation.y = e.ry || 0;
+    }
+  }
+  buildInstancedBoxes(ledMat, [...tint(greenLeds, 0x52ff7f), ...tint(orangeLeds, 0xffae3d)]);
 
   return colliders;
 }
 
 // Lichtschacht durchs offene Tor
 export function createLightShaft(scene, { ROOM, GATE }) {
-  const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(GATE.w * 0.62, GATE.w * 0.4, 12, 4, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xffc98a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false })
-  );
-  m.rotation.set(Math.PI / 2, Math.PI / 4, 0);
-  m.scale.set(1, 1, 0.7);
-  m.position.set(0, GATE.h * 0.45, -ROOM.z + 5);
+  // Einzelne Lichtlamellen vom Tor auf den Boden, laufen nach hinten weich aus
+  const pos = [], col = [];
+  const n = 5, len = 11, hw = GATE.w / 2;
+  const quad = (a, b, e, f, k) => {
+    for (const [p, i] of [[a, k], [b, k], [e, 0], [a, k], [e, 0], [f, 0]]) { pos.push(...p); col.push(i, i * 0.72, i * 0.4); }
+  };
+  for (let i = 0; i <= n; i++) {
+    const x = -hw + (GATE.w * i) / n;
+    quad([x, 0, -ROOM.z], [x, GATE.h, -ROOM.z], [x * 1.25, 1.2, -ROOM.z + len], [x * 1.25, 0, -ROOM.z + len], 0.03);
+  }
+  quad([-hw, GATE.h, -ROOM.z], [hw, GATE.h, -ROOM.z], [hw * 1.25, 0.4, -ROOM.z + len], [-hw * 1.25, 0.4, -ROOM.z + len], 0.03);
+  quad([-hw, 0.02, -ROOM.z], [hw, 0.02, -ROOM.z], [hw * 1.3, 0.02, -ROOM.z + len], [-hw * 1.3, 0.02, -ROOM.z + len], 0.16);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  }));
   scene.add(m);
   return m;
 }
@@ -1722,11 +1596,14 @@ export function buildCraneRails(scene, { ROOM } = {}) {
 const TIER_THEMES = {
   1: {
     name: 'Can-Em-All Classic',
-    upper: 0xf27d1a,
-    lower: 0x219653,
+    upper: 0xf77812,
+    lower: 0x14a850,
+    cream: 0xf6ead0,
+    top: 0xf6ead0,
+    seam: 0x3a2f2a,
     fog: 0xe88a45,
     bg: 0xef9045,
-    exposure: 1.12,
+    exposure: 1.05,
     envIntensity: 0.85,
     led: 0xd8f8ff,
     ledEmissive: 0xd8f8ff,
@@ -1735,11 +1612,14 @@ const TIER_THEMES = {
   },
   2: {
     name: 'High-Tech-Werk',
-    upper: 0x1b6ca8,
-    lower: 0x1fa87a,
+    upper: 0x1b7fe6,
+    lower: 0x12b8a4,
+    cream: 0xeaf3f8,
+    top: 0xeaf3f8,
+    seam: 0x1c2c40,
     fog: 0x9ad1f5,
     bg: 0x9ad1f5,
-    exposure: 1.18,
+    exposure: 1.08,
     envIntensity: 0.95,
     led: 0x4ff6ff,
     ledEmissive: 0x00e5ff,
@@ -1748,11 +1628,14 @@ const TIER_THEMES = {
   },
   3: {
     name: 'Mega-Recycling-Zentrale',
-    upper: 0x1f242c,
-    lower: 0xc97b14,
+    upper: 0x3a4356,
+    lower: 0xf0a010,
+    cream: 0xf3e6c6,
+    top: 0xf0a010,
+    seam: 0x14171d,
     fog: 0xd99b38,
     bg: 0xd99b38,
-    exposure: 1.22,
+    exposure: 1.12,
     envIntensity: 1.05,
     led: 0xffe07a,
     ledEmissive: 0xffb700,
