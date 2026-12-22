@@ -23,6 +23,8 @@ import { createLook, expandInstances, mergeLamps, punchColors, rollDoorTexture }
 import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
 import { createAreas, EXTRA_SCRAP_SPECS, extraScrapMesh, onExtraScrap } from './areas.js';
 import { rollScrapType, scrapUnlocked } from './scrap.js';
+import { createFeel, feelMaterial } from './feel.js';
+import { createSfx } from './sfx.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -901,6 +903,8 @@ const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
 const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
 areas = createAreas(scene, { rim: RIM_OPTS, sparks });
 areas.sync(activeTier());
+const feel = createFeel({ scene, camera, PIT });
+setTimeout(() => feel.prewarm(renderer, composer?.renderTarget1 || null), 1500);
 
 // Draußen: Sonne (Schrottplatz, Kräne und Laster kommen aus life.js)
 (function buildOutside() {
@@ -1836,10 +1840,7 @@ let audio = null;
 let sfxMasterGain = null;
 let ambience = null;
 let audioPrefs = loadAudioPrefs();
-let vacHumOsc = null;
-let vacHumGain = null;
-let noiseBuf = null;
-let lastShredSfx = 0;
+const sfx = createSfx();
 
 function syncAudioHud() {
   const btn = $('btn-mute');
@@ -1888,23 +1889,7 @@ function initAudio() {
     sfxMasterGain = audio.createGain();
     sfxMasterGain.gain.value = audioPrefs.muted ? 0.0001 : Math.max(0.0001, audioPrefs.volume ?? 0.7);
     sfxMasterGain.connect(audio.destination);
-    // Sanftes Sauger-Brummen (gefilterter Oszillator)
-    vacHumOsc = audio.createOscillator();
-    vacHumOsc.type = 'sawtooth';
-    vacHumOsc.frequency.value = 92;
-    const filt = audio.createBiquadFilter();
-    filt.type = 'lowpass';
-    filt.frequency.value = 230;
-    filt.Q.value = 1.4;
-    vacHumGain = audio.createGain();
-    vacHumGain.gain.value = 0.0001;
-    vacHumOsc.connect(filt).connect(vacHumGain).connect(sfxMasterGain);
-    vacHumOsc.start();
-    // Kurzer Rauschpuffer für mechanisches Schredder-Knirschen
-    const len = Math.floor(audio.sampleRate * 0.14);
-    noiseBuf = audio.createBuffer(1, len, audio.sampleRate);
-    const ch = noiseBuf.getChannelData(0);
-    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    sfx.attach(audio, sfxMasterGain);
     // Dezentes Fabrik-Ambiente (startet erst nach User-Geste)
     ambience = createFactoryAmbience(audio, { muted: audioPrefs.muted, volume: audioPrefs.volume });
     ambience.start(audio);
@@ -1914,97 +1899,16 @@ function initAudio() {
 }
 syncAudioHud();
 
-function updateVacuumAudio(active) {
-  if (!audio || !vacHumGain) return;
-  const target = active && !audioPrefs.muted ? 0.036 : 0.0001;
-  vacHumGain.gain.setTargetAtTime(target, audio.currentTime, 0.05);
+// Klänge kommen aus sfx.js (Kompressor + Begrenzer -> sfxMasterGain)
+const sfxOn = () => Boolean(audio && sfxMasterGain && !audioPrefs.muted);
+function updateVacuumAudio(active, fill = 0) { sfx.vacuum(Boolean(active) && sfxOn(), fill); }
+function playShredSound(item = null, vol = 1) {
+  if (sfxOn()) sfx.bite(item === 'schuss' ? item : materialOf(item), vol);
 }
-
-function playShredSound() {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const now = performance.now();
-  if (now - lastShredSfx < 110) return;
-  lastShredSfx = now;
-  const t = audio.currentTime;
-  if (noiseBuf) {
-    const src = audio.createBufferSource();
-    src.buffer = noiseBuf;
-    const bp = audio.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(480, t);
-    bp.Q.value = 1.8;
-    const gn = audio.createGain();
-    gn.gain.setValueAtTime(0.06, t);
-    gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.10);
-    src.connect(bp).connect(gn).connect(sfxMasterGain);
-    src.start(t);
-  }
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'sawtooth';
-  o.frequency.setValueAtTime(125, t);
-  o.frequency.exponentialRampToValueAtTime(62, t + 0.09);
-  gn.gain.setValueAtTime(0.045, t);
-  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(t); o.stop(t + 0.095);
-}
-
 function playPressImpactSound(dist = 0) {
-  if (!audio || !sfxMasterGain || audioPrefs.muted || dist > 16) return;
-  const t = audio.currentTime;
-  const att = Math.max(0.18, 1 - dist / 16);
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'triangle';
-  o.frequency.setValueAtTime(105, t);
-  o.frequency.exponentialRampToValueAtTime(36, t + 0.15);
-  gn.gain.setValueAtTime(0.10 * att, t);
-  gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(t); o.stop(t + 0.17);
+  if (sfxOn() && dist <= 16) sfx.press(Math.max(0.18, 1 - dist / 16));
 }
-
-function playPayoutSound(kind = 'normal') {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const t = audio.currentTime;
-  if (kind === 'bitcoin') {
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-    notes.forEach((f, idx) => {
-      const at = t + idx * 0.055;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.0001, at);
-      gn.gain.exponentialRampToValueAtTime(0.09, at + 0.015);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.25);
-    });
-  } else if (kind === 'crit') {
-    const notes = [587.33, 739.99, 880, 1174.66];
-    notes.forEach((f, idx) => {
-      const at = t + idx * 0.032;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.0001, at);
-      gn.gain.exponentialRampToValueAtTime(0.08, at + 0.012);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.20);
-    });
-  } else {
-    [880, 1318.5].forEach((f, idx) => {
-      const at = t + idx * 0.04;
-      const o = audio.createOscillator(), gn = audio.createGain();
-      o.type = 'sine';
-      o.frequency.value = f;
-      gn.gain.setValueAtTime(0.075, at);
-      gn.gain.exponentialRampToValueAtTime(0.0001, at + 0.12);
-      o.connect(gn).connect(sfxMasterGain);
-      o.start(at); o.stop(at + 0.13);
-    });
-  }
-}
+function playPayoutSound(kind = 'normal', step = null) { if (sfxOn()) sfx.cash(kind, step); }
 
 function playDeliveryTone(index) {
   if (!audio || !sfxMasterGain || audioPrefs.muted) return;
@@ -2023,15 +1927,7 @@ function playDeliveryTone(index) {
     o.start(at); o.stop(at + step);
   }
 }
-function blip(freq, dur = 0.08, vol = 0.12) {
-  if (!audio || !sfxMasterGain || audioPrefs.muted) return;
-  const o = audio.createOscillator(), gn = audio.createGain();
-  o.type = 'triangle'; o.frequency.value = freq;
-  gn.gain.setValueAtTime(vol, audio.currentTime);
-  gn.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
-  o.connect(gn).connect(sfxMasterGain);
-  o.start(); o.stop(audio.currentTime + dur);
-}
+function blip(freq, dur = 0.08, vol = 0.12) { if (sfxOn()) sfx.blip(freq, dur, vol); }
 
 // ---------- Hilfen für Schrott-Einträge (abwärtskompatibel) ----------
 function itemType(item) { return typeof item === 'string' ? item : (item?.type || 'blech'); }
@@ -2050,6 +1946,7 @@ function itemProduct(item) {
   if (item && typeof item === 'object' && item.bitcoin) return 'gold';
   return CONFIG.scrap[itemType(item)]?.product || 'stahl';
 }
+function materialOf(item) { return item ? feelMaterial(item, itemProduct(item)) : 'stahl'; } // Funkenfarbe + Klang
 function makeBucketItem(obj) {
   return {
     type: obj.userData.type || 'blech',
@@ -2210,7 +2107,7 @@ function popup(worldPos, text, opts = {}) {
 
 function pushMoneyFeed(text, kind = 'normal') {
   const feed = $('money-feed');
-  if (!feed) return;
+  if (!feed || feel.plate(text, kind)) return;
   const el = document.createElement('div');
   el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : kind === 'event' ? ' event' : kind === 'press' ? ' press' : '');
   el.textContent = text;
@@ -2800,7 +2697,8 @@ function awardPitScrap(item, originPos = null, opts = null) {
   const popPos = new THREE.Vector3((opts?.x ?? PIT.x) + rand(-0.6, 0.6), opts?.y ?? 0.75, (opts?.z ?? PIT.z) + rand(-0.6, 0.6));
   const feedLabel = opts?.label ? ` ${opts.label}` : '';
   const isBtc = !!(item && item.bitcoin);
-  popup(popPos, (isBtc ? '₿ ' : '') + '+$' + payout + (isCrit ? ' CRIT!' : ''), { color: isBtc || isCrit ? '#ffd24a' : '#7dff9a' });
+  feel.money(popPos, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal');
+  feel.fountain(bx, bz, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal', materialOf(item));
   if (isBtc) {
     pushMoneyFeed(`+$${payout}`, 'normal');
     pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
@@ -2818,7 +2716,7 @@ function awardPitScrap(item, originPos = null, opts = null) {
     playPayoutSound('normal');
     addShake(0.022);
   }
-  playShredSound();
+  playShredSound(item);
 }
 
 // Verkauf an der Spezialmaschine eines Anbaus (nur 'ihr' Schrott)
@@ -2873,7 +2771,7 @@ function useBucket() {
   if (!tg) return;
   if (tg.kind === 'scrap') {
     if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
-    blip(520);
+    if (sfxOn()) sfx.plop();
   } else if (tg.kind === 'area') {
     dropBucketIntoArea(tg.area);
   } else if (tg.kind === 'pit' && state.bucket.length) {
@@ -2928,7 +2826,7 @@ const tmpNozzle = new THREE.Vector3();
 const tmpTargetPos = new THREE.Vector3();
 
 function tick(dt) {
-  if (state.phase === 'tree') { updateVacuumAudio(false); return; }
+  if (state.phase === 'tree') { updateVacuumAudio(false); feel.clear(); return; }
   // Laufen
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -2942,6 +2840,7 @@ function tick(dt) {
   }
   const moving = canMove && (f || s);
   state.bob = (state.bob || 0) + (moving ? dt * stat('speed') * 1.9 : 0);
+  if (sfxOn()) sfx.walk(state.bob);
   const shAmt = state.shake || 0;
   const shX = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
   const shY = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
@@ -2998,6 +2897,7 @@ function tick(dt) {
   if (state.gateTimer > 0) state.gateTimer -= dt;
   const gateTarget = state.gateTimer > 0 || (state.announceLeft > 0 && state.announceLeft < 1.5) ? 1 : 0;
   state.gateOpen += (gateTarget - state.gateOpen) * Math.min(1, dt * 3);
+  if (sfxOn()) sfx.gate(gateTarget);
   door.position.y = GATE.h / 2 + state.gateOpen * (GATE.h - 0.1);
 
   // Schrott fällt & Glitzern für Shiny/Bitcoin
@@ -3019,6 +2919,7 @@ function tick(dt) {
         g.position.y = g.userData.half;
         g.userData.falling = false;
         puffs.burst(g.position.x, 0.1, g.position.z, 4, 0.7, 0.9, 0x8a7358);
+        if (sfxOn()) sfx.land();
         g.userData.vz = 0;
         g.rotation.x = g.rotation.z = 0;
       }
@@ -3053,7 +2954,7 @@ function tick(dt) {
       const dist = Math.hypot(dx, dz);
       if (dist <= magnetR && !areas.separated(player.x, player.z, g.position.x, g.position.z) && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
         if (dist < 0.85) {
-          if (collectScrapObj(g)) blip(560, 0.06, 0.09);
+          if (collectScrapObj(g) && sfxOn()) sfx.plop();
         } else {
           const step = Math.min(dist, pullSpeed * dt);
           g.position.x += (dx / dist) * step;
@@ -3067,7 +2968,8 @@ function tick(dt) {
   // 2. Sauger-Kanone (gedrückter Linksklick)
   const vacPow = stat('vacuumPower');
   const vacActive = canMove && vacPow > 0 && mouseDown;
-  updateVacuumAudio(vacActive);
+  const vacFill = vacActive ? bucketSlots() / Math.max(1, stat('slots')) : 0;
+  updateVacuumAudio(vacActive, vacFill);
   const vacTargetZ = vacActive ? -0.72 + Math.sin(nowSec * 28) * 0.022 : -0.72;
   vacuumModel.position.z += (vacTargetZ - vacuumModel.position.z) * Math.min(1, dt * 16);
   const vacTargetRotX = vacActive ? 0.08 + Math.sin(nowSec * 24) * 0.026 : 0.08;
@@ -3112,7 +3014,7 @@ function tick(dt) {
         vacuumModel.position.z = -0.66;
         addShake(0.022);
         addRecoil(0.012);
-        playShredSound();
+        playShredSound('schuss');
         spawnShotProjectile(item, tmpNozzle, tmpTargetPos, onArrive);
         const vx = (tmpTargetPos.x - tmpNozzle.x) * 3.5;
         const vy = (tmpTargetPos.y - tmpNozzle.y) * 3.5;
@@ -3125,6 +3027,7 @@ function tick(dt) {
       const vacCone = Math.max(0.5, stat('vacuumCone') || 1);
       const vacHalfAngle = Math.min(1.45, Math.acos(0.72) * vacCone);
       const vacMinDot = Math.cos(vacHalfAngle);
+      feel.suction(tmpNozzle, tmpCamDir, vacRange, vacCone, vacFill, dt);
       if (Math.random() < 0.75) {
         const sp = 0.4 * Math.min(2.2, vacCone);
         const sx = tmpNozzle.x + tmpCamDir.x * 2.2 + rand(-sp, sp);
@@ -3147,7 +3050,9 @@ function tick(dt) {
           const nozDist = Math.hypot(dirX, dirY, dirZ);
           if (nozDist < 0.55) {
             if (collectScrapObj(g)) {
-              blip(640, 0.05, 0.08);
+              if (sfxOn()) sfx.plop();
+              vacuumModel.position.z = -0.665; // kleiner Ruck beim Einsaugen
+              addRecoil(0.006);
               vacParticles.burst(tmpNozzle.x, tmpNozzle.y, tmpNozzle.z, 8, 2.4, 0.26, 0x28d7ff);
             }
           } else {
@@ -3194,6 +3099,7 @@ function tick(dt) {
 
             const shrink = nozDist < 1.7 ? Math.max(0.22, (nozDist - 0.3) / 1.4) : 1;
             g.scale.setScalar(shrink);
+            feel.stretch(g, ux, uy, uz, nozDist);
             if (Math.random() < 0.55) {
               vacParticles.emit(
                 g.position.x, g.position.y + 0.08, g.position.z,
@@ -3657,7 +3563,7 @@ function tick(dt) {
         life.payout();
         countScrap(item);
         const isBtc = !!(item && item.bitcoin);
-        popup(new THREE.Vector3(press.x, 1.45, press.z), (isBtc ? '₿ ' : '') + '+$' + payout + ' PRESSE!', { color: isBtc ? '#ffd24a' : '#66b8ff' });
+        feel.money(new THREE.Vector3(press.x, 1.45, press.z), payout, isBtc ? 'bitcoin' : 'press');
         pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
         playPayoutSound(isBtc ? 'bitcoin' : 'normal');
         if (isBtc) addShake(0.12);
@@ -3680,11 +3586,11 @@ function tick(dt) {
       if (ownQ.length) {
         state[slot.cKey] = ownQ.shift();
         state[slot.bKey] = pieceTime;
-        playShredSound();
+        playShredSound(state[slot.cKey]);
       } else if (activeShredders >= 2 && otherQ.length) {
         state[slot.cKey] = otherQ.shift();
         state[slot.bKey] = pieceTime;
-        playShredSound();
+        playShredSound(state[slot.cKey]);
       }
     }
     if (state[slot.cKey]) {
@@ -3692,7 +3598,7 @@ function tick(dt) {
       sh.machineGroup.position.x = sh.x + Math.sin(performance.now() * 0.05 + si * 2) * 0.015;
       sh.statusLight.material.emissive.setHex(0xff3300);
       sh.machineGlow.intensity = 14 + Math.sin(performance.now() * 0.03 + si) * 4;
-      if (Math.random() < 0.7) sparks.burst(sh.x, sh.h + 0.6, sh.z, 1, 2.4, 0.55, 0xffb347);
+      feel.grind(sh, state[slot.cKey], materialOf(state[slot.cKey]), dt);
       sh.rollers[0].rotation.x += dt * 6; sh.rollers[1].rotation.x -= dt * 6;
       if (state[slot.bKey] <= 0) {
         const item = state[slot.cKey];
@@ -3714,7 +3620,7 @@ function tick(dt) {
         scene.add(g);
         state[slot.beltKey].push(g);
         state[slot.cKey] = null;
-        playShredSound();
+        playShredSound(item, 0.7);
         const shDist = Math.hypot(player.x - sh.x, player.z - sh.z);
         if (shDist < 9) addShake(0.018 * (1 - shDist / 9));
         if (isCrit) {
@@ -3765,8 +3671,7 @@ function tick(dt) {
         state.money += payout;
         addEarned(payout);
         life.payout();
-        const label = (g.userData.bitcoin ? '₿ ' : '') + '+$' + payout;
-        popup(g.position, label, { color: g.userData.crit || g.userData.bitcoin ? '#ffd24a' : '#7dff9a' });
+        feel.money(g.position, payout, g.userData.bitcoin ? 'bitcoin' : g.userData.crit ? 'crit' : 'normal');
         if (g.userData.bitcoin) {
           pushMoneyFeed(`+$${payout}`, 'normal');
           pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
@@ -3794,6 +3699,7 @@ function tick(dt) {
   life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
   areas.update(dt, player);
   vacParticles.update(dt);
+  feel.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
 
   // Aufzug: Türen, Lampe, Einsteigen, Fahrt
@@ -3815,7 +3721,7 @@ function tick(dt) {
   updateMilestoneHud();
 
   // HUD
-  $('money').textContent = '$' + state.money.toLocaleString('de-DE');
+  feel.showMoney(state.money, dt);
   if (stat('comboBonus') > 0 && state.combo > 0 && state.comboTimer > 0) {
     $('combo').hidden = false;
     $('combo').textContent = 'KOMBO x' + state.combo + ' (+' + Math.round(state.combo * stat('comboBonus') * 100) + '%)';
@@ -4016,6 +3922,9 @@ window.__game = {
   makeScrap, awardPitScrap, blocked, tick, renderFrame, camera, scene,
   lookTarget,
   pushMoneyFeed,
+  feel, sfx, initAudio,
+  get audio() { return audio; },
+  setFire(v) { mouseDown = Boolean(v); }, // Test: linke Maustaste halten
 };
 
 if (params.get('tree') === '1') {
