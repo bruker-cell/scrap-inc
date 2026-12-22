@@ -15,7 +15,7 @@ const types = Object.keys(CONFIG.scrap);
 
 for (const [k, d] of Object.entries(CONFIG.scrap)) {
   assert.ok(d.weight >= 1 && d.value > 0 && d.chance > 0 && d.tier >= 1, k);
-  assert.ok(d.label.one && d.label.many && d.cut.vc > 0 && d.cut.f > 0, k);
+  assert.ok(d.label.one && d.label.many && d.cut.length === 2 && d.cut.every((x) => x >= 1 && x <= 5), k);
   assert.ok(CONFIG.products[d.product], k + ': Produkt fehlt');
 }
 

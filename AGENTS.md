@@ -3,14 +3,14 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=19`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=20`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
 - `life.js`: Lebendige Halle (Arbeiter-Roboter, Schrottplatz + Laster + Kräne draußen, Decken-Förderer, Lüfter, Schrottberge, Sonnenstrahlen); `life.update()` pro Frame, `life.payout()` bei Geld, `life.blocks()` für Kollision
 - `look.js`: Farbpaneele, Flammen-Grube, Anzeigetafel „SCHROTT HEUTE“ (`look.update`, `look.setTheme`); Statisches steckt in 1 Mesh. Modell `pit_scrap.glb` aus `tools/blender/build_look_pack.py`
 - `feel.js`: Sog-Trichter, Funken/Späne/Münzen (1 InstancedMesh), fliegende Geldzahlen (`feel.money`, `feel.fountain`). `#money` nie direkt beschreiben, sondern `feel.showMoney`. `sfx.js`: alle Klänge (synthetisch, mit Begrenzer)
 - `goals.js` + `goals-logic.js`: Tutorial und Tagesaufträge. Jeder neue Verarbeitungsweg braucht `goals.event('scrap', { item, via })`. Stellschrauben: `GOAL_TUNING`
-- `cutting.js` + `cutting-ui.js`: Drehzahl/Vorschub pro Material, Pult mit Taste F. Schlechteste Einstellung = Faktor 1,0 (keine Strafe, Pauls Vorgabe). Stellschraube: `CUT.bonus`
+- `cutting.js` + `cutting-ui.js`: Drehzahl/Vorschub pro Material in je 5 groben Stufen, Pult mit Taste F. Bewusst simpel (Pauls Wunsch: keine Formel, keine genauen Werte). Schlechteste Einstellung = Faktor 1,0 (keine Strafe, Pauls Vorgabe). Stellschraube: `CUT.bonus`
 - `areas.js` + `scrap.js`: neue Schrottarten und Anbauten hinter der Südwand (Kabelhalle Stufe 2, Akku-Labor 3, Titan-Schmiede 4). Modelle aus `tools/blender/build_variety_pack.py`, Werte in `CONFIG.scrap` (`tier`, `label`, `cut`) und `CONFIG.areas`
 - Tests: `for t in tools/tests/*.mjs; do node $t; done`
 - `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)

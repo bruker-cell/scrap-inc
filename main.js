@@ -1997,7 +1997,7 @@ function bladeValueMult() {
   return minV + (1 - minV) * bladeLevel();
 }
 // Schnittwerte (Drehzahl/Vorschub, cutting.js): Faktoren pro Material, nie schlechter als 1,0
-const cutting = createCutting({ scrap: CONFIG.scrap, getTier: activeTier, getBlade: bladeLevel, getStore: () => progress.cut });
+const cutting = createCutting({ scrap: CONFIG.scrap, getTier: activeTier, getStore: () => progress.cut });
 const cutFx = (item) => cutting.effect(itemType(item));
 function wearBlade(item) {
   const before = bladeLevel();
@@ -2526,9 +2526,9 @@ $('save-import')?.addEventListener('click', (e) => {
   setSaveStatus(`✓ Geladen: Tag ${res.state.day}, $${res.state.money.toLocaleString('de-DE')}, ${res.state.points} Pkt (Stufe ${res.state.tier}).`, 'ok');
 });
 
-// ---------- Schnittwerte-Pult (Taste F) ----------
+// ---------- Schredder-Pult (Taste F) ----------
 const cutUi = createCutUi(scene, {
-  cutting, rim: RIM_OPTS, blip, feed: pushMoneyFeed, blade: bladeLevel,
+  cutting, rim: RIM_OPTS, blip, feed: pushMoneyFeed,
   canOpen: () => (state.phase === 'day' || state.phase === 'evening') && $('overlay').style.display === 'none' && !isSaveModalOpen() && cutUi.near(player),
   onOpen() {
     mouseDown = false;

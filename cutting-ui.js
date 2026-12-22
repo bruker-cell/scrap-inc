@@ -1,8 +1,8 @@
-// Bedienpult in der Halle und Fenster "Schnittwerte" (Drehzahl und Vorschub). Rechnung: cutting.js
+// Bedienpult in der Halle und Fenster "Schredder einstellen" (Drehzahl und Vorschub, je 5 Stufen). Rechnung: cutting.js
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { applyStylizedRim } from './visuals.js';
-import { CUT, stepOf, cuttingSpeed, diagnose, chipColor } from './cutting.js';
+import { CUT, tipOf, chipColor } from './cutting.js';
 
 // Tote Ecke zwischen Schredder und Ausgabeband: Laufwege, Bots und Schacht bleiben frei
 export const CUT_DESK = {
@@ -11,7 +11,6 @@ export const CUT_DESK = {
 };
 
 const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-const de = (v, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 const pct = (v) => Math.round(v * 100);
 const FONT = '"Trebuchet MS", Arial, sans-serif';
 
@@ -72,11 +71,9 @@ function buildDesk(scene, rim, screenTex) {
 
 const CSS = `
 #cut-modal { position: fixed; inset: 0; background: rgba(8,10,14,.62); display: flex; align-items: center; justify-content: center; padding: 10px; z-index: 30; box-sizing: border-box; }
-.cut-panel { width: min(100%, 860px); max-height: 100%; overflow-y: auto; box-sizing: border-box; background: #161a21; border: 3px solid #f27d1a; border-radius: 14px; padding: 13px 18px 12px; box-shadow: 0 0 0 3px #0e1014, 0 18px 44px rgba(0,0,0,.72); color: #f5f2e8; font-weight: 800; }
+.cut-panel { width: min(100%, 780px); max-height: 100%; overflow-y: auto; box-sizing: border-box; background: #161a21; border: 3px solid #f27d1a; border-radius: 14px; padding: 13px 18px 12px; box-shadow: 0 0 0 3px #0e1014, 0 18px 44px rgba(0,0,0,.72); color: #f5f2e8; font-weight: 800; }
 .cut-head { display: flex; align-items: center; gap: 12px; }
-.cut-title { font-size: 20px; font-weight: 900; letter-spacing: 1px; color: #ffd24a; }
-.cut-knife { flex: 1; font-size: 13px; color: #b7c2d0; }
-.cut-knife b { color: #f5f2e8; }
+.cut-title { flex: 1; font-size: 20px; font-weight: 900; letter-spacing: 1px; color: #ffd24a; }
 .cut-x { background: #262e3a; color: #fff; border: 2px solid #4c5a6b; border-radius: 7px; width: 32px; height: 32px; font-size: 16px; font-weight: 900; cursor: pointer; }
 .cut-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 2px 12px; }
 .cut-tab { display: flex; align-items: center; gap: 7px; background: #0d1015; color: #b7c2d0; border: 2px solid #354152; border-radius: 8px; padding: 5px 12px; font: 900 14px ${FONT}; cursor: pointer; transform: skewX(-7deg); }
@@ -91,73 +88,55 @@ const CSS = `
 .cut-ctl .top { display: flex; align-items: baseline; gap: 6px; }
 .cut-ctl label { flex: 1; font-size: 13px; letter-spacing: 1.2px; }
 .cut-ctl .num { font-size: 33px; line-height: 1; font-weight: 900; font-variant-numeric: tabular-nums; }
-.cut-ctl .unit { font-size: 13px; color: #b7c2d0; min-width: 44px; }
-.cut-ctl small, .cut-vc small { display: block; font-size: 12px; font-weight: 700; color: #9fb0c4; line-height: 1.25; }
+.cut-ends { display: flex; justify-content: space-between; font-size: 13px; color: #9fb0c4; }
+.cut-ctl small { display: block; font-size: 12px; font-weight: 700; color: #9fb0c4; }
 .cut-ctl.n label, .cut-ctl.n .num { color: #28d7ff; } .cut-ctl.f label, .cut-ctl.f .num { color: #ffd24a; }
 .cut-ctl input { width: 100%; height: 22px; margin: 5px 0 2px; cursor: pointer; }
 .cut-ctl.n input { accent-color: #28d7ff; } .cut-ctl.f input { accent-color: #ffd24a; }
-.cut-vc { font-size: 14px; padding: 0 4px; }
-.cut-vc b { font-size: 17px; } .cut-vc em { font-style: normal; color: #b7c2d0; }
 .cut-cv { display: block; width: 100%; aspect-ratio: 392 / 178; border-radius: 10px; border: 2px solid #2a313c; box-sizing: border-box; }
-.cut-obs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 7px; }
-.cut-obs div { background: #0d1015; border-radius: 7px; padding: 4px 8px 5px; font-size: 13px; line-height: 1.2; min-height: 48px; box-sizing: border-box; }
-.cut-obs span { display: block; font-size: 11px; color: #8494a8; }
-.cut-obs i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
-.cut-res { display: grid; grid-template-columns: 1fr auto; gap: 7px 16px; align-items: center; margin-top: 11px; border-top: 2px solid #2a313c; padding-top: 10px; }
+.cut-res { display: grid; gap: 7px; align-items: center; margin-top: 11px; border-top: 2px solid #2a313c; padding-top: 10px; }
 .cut-barrow { display: flex; align-items: center; gap: 10px; }
 .cut-bar { position: relative; flex: 1; height: 22px; background: #2a313c; border: 2px solid #0e1014; border-radius: 7px; overflow: hidden; }
 .cut-bar .fill { height: 100%; width: 0; background: linear-gradient(90deg, #f27d1a, #ffd24a); transition: width .35s ease-out; }
-.cut-bar .mark { position: absolute; top: 0; bottom: 0; left: 95%; width: 3px; background: #3fd17a; }
-.cut-bar.none { background: repeating-linear-gradient(-45deg, #2a313c 0 9px, #222831 9px 18px); }
 .cut-bar.sweet .fill { background: linear-gradient(90deg, #ffd24a, #3fd17a); }
 .cut-eff { min-width: 128px; text-align: right; font-size: 21px; font-weight: 900; white-space: nowrap; }
 .cut-eff.sweet { color: #3fd17a; }
-.cut-bonus { font-size: 15px; color: #7dff9a; min-height: 19px; } .cut-bonus.none { color: #b7c2d0; }
-.cut-tip { font-size: 15px; color: #ffd24a; min-height: 19px; }
-.cut-probe { grid-column: 2; grid-row: 1 / span 3; background: #3fd17a; color: #102016; border: 3px solid #d6ffe5; border-radius: 10px; padding: 12px 20px; font: 900 17px ${FONT}; cursor: pointer; transform: skewX(-7deg); box-shadow: 0 5px 0 #0e1014; }
-.cut-probe small { display: block; font-size: 12px; font-weight: 800; }
-.cut-probe:disabled { background: #55606e; border-color: #8494a8; color: #14171c; cursor: default; }
+.cut-bonus { font-size: 17px; color: #7dff9a; min-height: 19px; } .cut-bonus.none { color: #b7c2d0; }
+.cut-tip { font-size: 19px; color: #ffd24a; min-height: 19px; }
 .cut-panel button:focus-visible, .cut-panel input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .cut-keys { margin-top: 8px; font-size: 12px; color: #8494a8; }
 @media (max-width: 700px) {
-  .cut-panel { padding: 10px 11px; } .cut-title { font-size: 16px; } .cut-head { gap: 8px; } .cut-knife { font-size: 12px; }
-  .cut-tabs { margin: 8px 2px; gap: 6px; } .cut-tab { padding: 4px 8px; font-size: 13px; }
+  .cut-panel { padding: 10px 11px; } .cut-title { font-size: 16px; } .cut-head { gap: 8px; }   .cut-tabs { margin: 8px 2px; gap: 6px; } .cut-tab { padding: 4px 8px; font-size: 13px; }
   .cut-cols { grid-template-columns: 1fr; gap: 9px; } .cut-ctl { padding: 6px 10px; margin-bottom: 7px; } .cut-ctl .num { font-size: 27px; }
-  .cut-res { grid-template-columns: 1fr; } .cut-probe { grid-column: 1; grid-row: auto; padding: 9px; } .cut-keys { display: none; }
+  .cut-keys { display: none; }
 }
 `;
 
 const HTML = `
 <div class="cut-panel" role="dialog" aria-modal="true" aria-labelledby="cut-title">
   <div class="cut-head">
-    <div class="cut-title" id="cut-title">SCHNITTWERTE</div>
-    <div class="cut-knife"></div>
+    <div class="cut-title" id="cut-title">SCHREDDER EINSTELLEN</div>
     <button class="cut-x" type="button" aria-label="Schließen">✕</button>
   </div>
   <div class="cut-tabs"></div>
   <div class="cut-cols">
     <div>
-      <div class="cut-ctl n"><div class="top"><label for="cut-n">DREHZAHL n</label><span class="num"></span><span class="unit">1/min</span></div>
-        <input id="cut-n" type="range" min="0" max="1000" step="1"><small>So oft dreht sich das Messer pro Minute.</small></div>
-      <div class="cut-ctl f"><div class="top"><label for="cut-f">VORSCHUB f</label><span class="num"></span><span class="unit">mm/U</span></div>
-        <input id="cut-f" type="range" min="0" max="1000" step="1"><small>So weit rückt das Teil pro Umdrehung nach.</small></div>
-      <div class="cut-vc"></div>
+      <div class="cut-ctl n"><div class="top"><label for="cut-n">DREHZAHL</label><span class="num"></span></div>
+        <input id="cut-n" type="range" min="1" max="${CUT.steps}" step="1"><div class="cut-ends"><span>langsam</span><span>schnell</span></div></div>
+      <div class="cut-ctl f"><div class="top"><label for="cut-f">VORSCHUB</label><span class="num"></span></div>
+        <input id="cut-f" type="range" min="1" max="${CUT.steps}" step="1"><div class="cut-ends"><span>wenig</span><span>viel</span></div><small>So viel Schrott schiebt er auf einmal rein.</small></div>
     </div>
-    <div>
-      <canvas class="cut-cv" width="784" height="356"></canvas>
-      <div class="cut-obs"><div><span>Spanfarbe</span><b class="o-color"></b></div><div><span>Spanform</span><b class="o-form"></b></div><div><span>Lauf</span><b class="o-run"></b></div></div>
-    </div>
+    <canvas class="cut-cv" width="784" height="356"></canvas>
   </div>
   <div class="cut-res">
-    <div class="cut-barrow"><div class="cut-bar"><div class="fill"></div><div class="mark"></div></div><div class="cut-eff"></div></div>
-    <div class="cut-bonus"></div>
     <div class="cut-tip" aria-live="polite"></div>
-    <button class="cut-probe" type="button">PROBESCHNITT<small>gratis</small></button>
+    <div class="cut-barrow"><div class="cut-bar"><div class="fill"></div></div><div class="cut-eff"></div></div>
+    <div class="cut-bonus"></div>
   </div>
-  <div class="cut-keys">← → Drehzahl · ↑ ↓ Vorschub (Umschalt = grob) · Q E Material · Leertaste Probeschnitt · F oder Esc schließen</div>
+  <div class="cut-keys">← → Drehzahl · ↑ ↓ Vorschub · Q E Material · F oder Esc schließen</div>
 </div>`;
 
-export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, onOpen, onClose }) {
+export function createCutUi(scene, { cutting, rim, blip, feed, canOpen, onOpen, onClose }) {
   // Bildschirm am Pult
   const scr = document.createElement('canvas');
   scr.width = 384; scr.height = 272;
@@ -175,19 +154,13 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
   document.body.append(root);
   const q = (s) => root.querySelector(s);
   const el = {
-    knife: q('.cut-knife'), tabs: q('.cut-tabs'), nIn: q('#cut-n'), fIn: q('#cut-f'), nNum: q('.n .num'), fNum: q('.f .num'), vc: q('.cut-vc'),
-    color: q('.o-color'), form: q('.o-form'), run: q('.o-run'), bar: q('.cut-bar'), fill: q('.fill'), eff: q('.cut-eff'),
-    bonus: q('.cut-bonus'), tip: q('.cut-tip'), probe: q('.cut-probe'), cv: q('.cut-cv'),
+    tabs: q('.cut-tabs'), nIn: q('#cut-n'), fIn: q('#cut-f'), nNum: q('.n .num'), fNum: q('.f .num'),
+    bar: q('.cut-bar'), fill: q('.fill'), eff: q('.cut-eff'), bonus: q('.cut-bonus'), tip: q('.cut-tip'), cv: q('.cut-cv'),
   };
   const g = el.cv.getContext('2d');
   let type = cutting.types()[0];
-  let probeT = 0;            // läuft beim Probeschnitt von 1 auf 0
   let raf = 0, lastT = 0, angle = 0, emit = 0;
   const chips = [];
-
-  // Schieber laufen logarithmisch: gleicher Weg = gleiche Prozent-Änderung
-  const toPos = (axis, v) => Math.round(1000 * Math.log(v / CUT[axis].min) / Math.log(CUT[axis].max / CUT[axis].min));
-  const fromPos = (axis, p) => CUT[axis].min * Math.pow(CUT[axis].max / CUT[axis].min, p / 1000);
 
   let tabs = [], tabTypes = null;
   function buildTabs() {
@@ -215,94 +188,57 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
     c.fillStyle = '#06202a'; c.fillRect(0, 0, 384, 244);
     c.fillStyle = '#f27d1a'; c.fillRect(0, 0, 384, 44);
     c.textBaseline = 'middle'; c.fillStyle = '#14171c'; c.font = `900 28px ${FONT}`; c.textAlign = 'left';
-    c.fillText('SCHNITTWERTE', 14, 24);
-    c.textAlign = 'right'; c.font = `900 24px ${FONT}`; c.fillText(`Ø ${cutting.diameter()}`, 372, 24);
+    c.fillText('SCHREDDER', 14, 24);
     const list = cutting.types(), rows = Math.min(8, list.length), h = 194 / rows;
     for (let i = 0; i < rows; i++) {
-      const t = list[i], y = 48 + h * (i + 0.5), tested = cutting.isTested(t), fx = cutting.effect(t);
-      const s = cutting.get(t), fs = Math.min(25, h * 0.62);
+      const t = list[i], y = 48 + h * (i + 0.5), fx = cutting.effect(t);
+      const fs = Math.min(25, h * 0.62);
       c.textAlign = 'left'; c.fillStyle = '#d8f8ff'; c.font = `900 ${fs}px ${FONT}`;
-      c.fillText(cutting.info(t).label, 14, y, 118);
-      c.fillStyle = '#5fc4d8'; c.font = `800 ${fs * 0.76}px ${FONT}`;
-      c.fillText(`n ${s[0]}  f ${de(s[1], 2)}`, 146, y, 126);
+      c.fillText(cutting.info(t).label, 14, y, 190);
       const bh = Math.min(20, h * 0.5);
-      c.fillStyle = '#12394a'; c.fillRect(280, y - bh / 2, 90, bh);
-      c.fillStyle = !tested ? '#2f6b80' : fx.sweet ? '#3fd17a' : '#ffd24a';
-      if (tested) c.fillRect(280, y - bh / 2, 90 * fx.eff, bh);
-      else { c.textAlign = 'center'; c.font = `900 ${bh}px ${FONT}`; c.fillText('?', 325, y + 1); }
+      c.fillStyle = '#12394a'; c.fillRect(220, y - bh / 2, 150, bh);
+      c.fillStyle = fx.sweet ? '#3fd17a' : '#ffd24a'; c.fillRect(220, y - bh / 2, 150 * fx.eff, bh);
     }
     screenTex.needsUpdate = true;
   }
 
   function render() {
     const [n, f] = cutting.get(type), fx = cutting.effect(type);
-    const tested = cutting.isTested(type) && probeT <= 0;
-    const d = cutting.diameter(), vc = cuttingSpeed(d, n), [lo, hi] = cutting.range(type);
-    el.knife.innerHTML = `Messer <b>Ø ${d} mm</b> · Schärfe <b>${pct(blade())} %</b>`;
-    el.nNum.textContent = de(n); el.fNum.textContent = de(f, 2);
-    el.nIn.value = toPos('n', n); el.fIn.value = toPos('f', f);
-    el.nIn.setAttribute('aria-valuetext', `${n} Umdrehungen pro Minute`);
-    el.fIn.setAttribute('aria-valuetext', `${de(f, 2)} Millimeter pro Umdrehung`);
-    el.vc.innerHTML = `Schnittgeschwindigkeit <b>${de(vc)}</b> m/min <em>(Tabelle: ${lo}–${hi})</em><small>vc = π · d · n : 1000. So schnell läuft die Schneide durchs Material.${blade() < 0.6 ? ' Stumpfes Messer: langsamer drehen.' : ''}</small>`;
+    el.nNum.textContent = n; el.fNum.textContent = f;
+    el.nIn.value = n; el.fIn.value = f;
     for (const { t, b, val } of tabs) {
-      const ok = cutting.isTested(t) && (t !== type || probeT <= 0), e = ok ? cutting.effect(t) : null;
+      const e = cutting.effect(t);
       b.classList.toggle('on', t === type);
-      b.classList.toggle('sweet', Boolean(e?.sweet));
+      b.classList.toggle('sweet', e.sweet);
       b.setAttribute('aria-pressed', String(t === type));
-      val.textContent = e ? (e.sweet ? '★' : `${pct(e.eff)} %`) : '?';
+      val.textContent = e.sweet ? '★' : '';
     }
-    const dg = diagnose(fx);
-    if (tested) {
-      el.color.innerHTML = `<i style="background:${hex(chipColor(fx.du))}"></i>${dg.color}`;
-      el.form.textContent = dg.form; el.run.textContent = dg.run;
-      el.tip.textContent = dg.tip;
-      el.eff.textContent = fx.sweet ? 'SWEET SPOT' : `${pct(fx.eff)} %`;
-      el.bonus.textContent = fx.eff > 0.005
-        ? `+${pct(fx.value - 1)} % Geld · ${pct(fx.speed - 1)} % schneller · ${pct(1 - fx.wear)} % weniger Verschleiß`
-        : 'Kein Bonus, aber auch kein Verlust.';
-    } else {
-      el.color.textContent = el.form.textContent = el.run.textContent = '–';
-      el.eff.textContent = '?';
-      el.bonus.textContent = probeT > 0 ? 'Messer läuft …' : 'Neue Einstellung, noch nicht erprobt.';
-      el.tip.textContent = probeT > 0 ? '' : 'Mach einen Probeschnitt und schau dir den Span an.';
-    }
-    el.bonus.classList.toggle('none', !tested || fx.eff <= 0.005);
-    el.bar.classList.toggle('none', !tested);
-    el.bar.classList.toggle('sweet', tested && fx.sweet);
-    el.eff.classList.toggle('sweet', tested && fx.sweet);
-    el.fill.style.width = (tested ? fx.eff * 100 : 0) + '%';
-    el.probe.disabled = probeT > 0;
+    el.tip.textContent = tipOf(fx);
+    el.eff.textContent = fx.sweet ? 'PERFEKT ★' : `${pct(fx.eff)} %`;
+    el.bonus.textContent = fx.eff > 0 ? `+${pct(fx.value - 1)} % Geld pro Teil` : 'Kein Bonus, aber auch kein Verlust.';
+    el.bonus.classList.toggle('none', !fx.eff);
+    el.bar.classList.toggle('sweet', fx.sweet);
+    el.eff.classList.toggle('sweet', fx.sweet);
+    el.fill.style.width = fx.eff * 100 + '%';
   }
 
   function select(t) {
     if (t === type) return;
-    type = t; probeT = 0; chips.length = 0;
+    type = t; chips.length = 0;
     render();
   }
   function change(axis, v) {
-    const s = cutting.get(type);
-    probeT = 0;
-    cutting.set(type, axis === 'n' ? v : s[0], axis === 'f' ? v : s[1]);
-    render();
-  }
-  function nudge(axis, dir, big) {
-    const v = cutting.get(type)[axis === 'n' ? 0 : 1], st = stepOf(axis, dir < 0 ? v - 0.001 : v);
-    change(axis, v + dir * Math.max(st, big ? v * 0.15 : 0));
-  }
-  function probe() {
-    if (probeT > 0) return;
-    probeT = 1; chips.length = 0;
-    blip(150, 0.5, 0.08);
-    render();
-  }
-  function probeDone() {
-    probeT = 0;
-    cutting.probe(type);
+    const [n, f] = cutting.get(type);
+    cutting.set(type, axis === 'n' ? v : n, axis === 'f' ? v : f);
+    const [n2, f2] = cutting.get(type);
+    if (n2 === n && f2 === f) return;
+    chips.length = 0;
     render();
     const fx = cutting.effect(type);
     if (fx.sweet) { blip(784, 0.12, 0.11); setTimeout(() => blip(1175, 0.25, 0.11), 110); }
-    else blip(200 + fx.eff * 380, 0.16, 0.09);
+    else blip(200 + fx.eff * 380, 0.1, 0.08);
   }
+  const nudge = (axis, dir) => change(axis, cutting.get(type)[axis === 'n' ? 0 : 1] + dir);
 
   // ---------- Span-Animation ----------
   const COIL = 9;
@@ -333,29 +269,24 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
   }
   function draw(dt) {
     const fx = cutting.effect(type), [n, f] = cutting.get(type);
-    const cutsNow = probeT > 0, tested = cutting.isTested(type);
-    if (cutsNow) { probeT -= dt / 1.5; if (probeT <= 0) probeDone(); }
-    const W = 784, H = 356, live = cutsNow || tested;
-    const rough = live ? 1 - fx.eff : 0;
-    const col = hex(chipColor(fx.du)), base = hex(cutting.info(type).color ?? 0x8a8f98);
-    angle += dt * (1.2 + Math.log(n / CUT.n.min) * 2.1);
+    const W = 784, H = 356, rough = 1 - fx.eff;
+    const col = hex(chipColor(fx.dn)), base = hex(cutting.info(type).color ?? 0x8a8f98);
+    angle += dt * (1 + n * 1.7);
     const jx = rough > 0.3 ? (Math.random() - 0.5) * rough * 9 : 0, jy = rough > 0.3 ? (Math.random() - 0.5) * rough * 9 : 0;
     const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#26303d'); bg.addColorStop(1, '#0d1015');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
 
-    const R = 72 + cutting.diameter() * 0.2, cx = 260 + jx, top = 262, cy = top - R + 26 + jy;   // Messer taucht 26 px ein
+    const R = 112, cx = 260 + jx, top = 262, cy = top - R + 26 + jy;   // Messer taucht 26 px ein
     // Werkstück mit geschnittener Fläche (rau oder glatt)
     g.fillStyle = base; g.fillRect(cx, top - 26, W - cx, 90);
     g.fillRect(0, top, W, 64);
     g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, top + 40, W, 24);
-    g.strokeStyle = live && fx.sweet ? '#fff3c0' : 'rgba(255,255,255,.55)'; g.lineWidth = 4;
+    g.strokeStyle = fx.sweet ? '#fff3c0' : 'rgba(255,255,255,.55)'; g.lineWidth = 4;
     g.beginPath();
-    const off = (angle * 40 * f * 3) % 26;
+    const off = (angle * 5 * f) % 26;
     for (let x = 0; x <= cx; x += 4) g.lineTo(x, top + (rough > 0.05 ? Math.sin((x - off) * 0.24) * rough * 7 : 0));
     g.stroke();
     g.fillStyle = '#0a0d12'; g.fillRect(0, top + 64, W, H);
-    g.fillStyle = '#f5f2e8'; g.font = `800 21px ${FONT}`; g.textAlign = 'right'; g.textBaseline = 'middle';
-    g.fillText(`◀ Vorschub ${de(f, 2)} mm pro Umdrehung`, W - 16, top + 81);
 
     // Messer
     g.save(); g.translate(cx, cy); g.rotate(-angle);
@@ -374,16 +305,16 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
     g.restore();
 
     // Schnittstelle glüht, wenn es zu heiß wird
-    if (live) {
-      if (fx.du > 0.35) {
+    {
+      if (fx.dn > 0) {
         const gl = g.createRadialGradient(cx + R * 0.5, top - 12, 2, cx + R * 0.5, top - 12, 70);
-        gl.addColorStop(0, `rgba(255,90,20,${Math.min(0.85, fx.du * 0.5)})`); gl.addColorStop(1, 'rgba(255,60,0,0)');
+        gl.addColorStop(0, `rgba(255,90,20,${Math.min(0.85, fx.dn * 0.45)})`); gl.addColorStop(1, 'rgba(255,60,0,0)');
         g.fillStyle = gl; g.fillRect(cx - 40, top - 110, 240, 140);
       }
       emit -= dt;
       if (emit <= 0 && chips.length < 26) {
-        emit = fx.dv < -0.35 ? 0.30 : 0.13;
-        chips.push({ x: cx + R * 0.62, y: top - 40, vx: 90 + Math.random() * 190, vy: -230 - Math.random() * 190, r: Math.random() * 6, vr: (Math.random() - 0.5) * 7, dv: fx.dv, k: Math.random() * 6 });
+        emit = fx.df < 0 ? 0.30 : 0.13;
+        chips.push({ x: cx + R * 0.62, y: top - 40, vx: 90 + Math.random() * 190, vy: -230 - Math.random() * 190, r: Math.random() * 6, vr: (Math.random() - 0.5) * 7, dv: fx.df, k: Math.random() * 6 });
       }
     }
     for (let i = chips.length - 1; i >= 0; i--) {
@@ -392,10 +323,6 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
       if (c.y > top - 34 && c.vy > 0) { c.y = top - 34; c.vy *= -0.25; c.vx *= 0.75; c.vr *= 0.5; c.hit = (c.hit || 0) + 1; }
       if (c.x > W + 60 || c.hit > 6) { chips[i] = chips[chips.length - 1]; chips.pop(); continue; }
       drawChip(c, col);
-    }
-    if (!live) {
-      g.fillStyle = 'rgba(245,242,232,.8)'; g.font = `900 25px ${FONT}`; g.textAlign = 'center';
-      g.fillText('Noch kein Span', 590, 120);
     }
   }
 
@@ -412,14 +339,13 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
   function close() {
     if (root.hidden) return;
     root.hidden = true;
-    probeT = 0; chips.length = 0;
+    chips.length = 0;
     if (root.contains(document.activeElement)) document.activeElement.blur();
     drawScreen();
     onClose();
   }
-  el.nIn.addEventListener('input', () => change('n', fromPos('n', Number(el.nIn.value))));
-  el.fIn.addEventListener('input', () => change('f', fromPos('f', Number(el.fIn.value))));
-  el.probe.addEventListener('click', probe);
+  el.nIn.addEventListener('input', () => change('n', Number(el.nIn.value)));
+  el.fIn.addEventListener('input', () => change('f', Number(el.fIn.value)));
   q('.cut-x').addEventListener('click', close);
   root.addEventListener('mousedown', (e) => { e.stopPropagation(); if (e.target === root) close(); });
   addEventListener('keydown', (e) => {
@@ -431,42 +357,37 @@ export function createCutUi(scene, { cutting, rim, blip, feed, blade, canOpen, o
     }
     e.stopImmediatePropagation();
     const list = cutting.types(), i = list.indexOf(type), len = list.length;
-    const onButton = e.target?.tagName === 'BUTTON' && e.target !== el.probe;
     switch (e.code) {
       case 'KeyF': if (!e.repeat) close(); break;
       case 'Escape': close(); break;
-      case 'ArrowLeft': case 'KeyA': nudge('n', -1, e.shiftKey); break;
-      case 'ArrowRight': case 'KeyD': nudge('n', 1, e.shiftKey); break;
-      case 'ArrowUp': case 'KeyW': nudge('f', 1, e.shiftKey); break;
-      case 'ArrowDown': case 'KeyS': nudge('f', -1, e.shiftKey); break;
+      case 'ArrowLeft': case 'KeyA': nudge('n', -1); break;
+      case 'ArrowRight': case 'KeyD': nudge('n', 1); break;
+      case 'ArrowUp': case 'KeyW': nudge('f', 1); break;
+      case 'ArrowDown': case 'KeyS': nudge('f', -1); break;
       case 'KeyQ': select(list[(i + len - 1) % len]); break;
       case 'KeyE': select(list[(i + 1) % len]); break;
-      case 'Space': case 'Enter': if (onButton) return; if (!e.repeat) probe(); break;
       default: return;
     }
     e.preventDefault();
   }, true);
 
   const near = (p) => Math.hypot(p.x - CUT_DESK.x, p.z - CUT_DESK.z) < CUT_DESK.reach;
-  let lastSweet = -1e9, screenTier = 0, dirty = true, lastStore = null;
+  let lastSweet = -1e9, screenTier = 0, lastStore = null;
   const ui = {
-    mesh, open, close, near, probe, select, draw, render, drawScreen,
+    mesh, open, close, near, select, draw, render, drawScreen,
     isOpen: () => !root.hidden,
     /** Jeden Frame: Hinweistext am Pult; Bildschirm nur neu zeichnen, wenn sich etwas geändert hat. */
     update(player, hint) {
-      const d = cutting.diameter(), store = cutting.store();
-      if (dirty || d !== screenTier || store !== lastStore) { dirty = false; screenTier = d; lastStore = store; drawScreen(); }
-      if (near(player)) hint.textContent = '[F] Schnittwerte einstellen' + (hint.textContent ? ' · ' + hint.textContent : '');
+      const d = cutting.types().length, store = cutting.store();
+      if (d !== screenTier || store !== lastStore) { screenTier = d; lastStore = store; drawScreen(); }
+      if (near(player)) hint.textContent = '[F] Schredder einstellen' + (hint.textContent ? ' · ' + hint.textContent : '');
     },
     /** Ein Teil wurde geschnitten. */
     piece(t) {
-      const before = cutting.isTested(t);
-      cutting.piece(t);
-      if (!before && cutting.isTested(t)) dirty = true;
       const fx = cutting.effect(t), now = performance.now();
       if (fx.sweet && now - lastSweet > 7000) {
         lastSweet = now;
-        feed(`★ SWEET SPOT: ${cutting.info(t).label} +${pct(fx.value - 1)} %`, 'crit');
+        feed(`★ PERFEKT: ${cutting.info(t).label} +${pct(fx.value - 1)} %`, 'crit');
       }
     },
   };
