@@ -1,6 +1,7 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
 import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
 import { cleanGoals } from './goals-logic.js';
+import { cleanCut } from './cutting.js';
 
 const KEY = 'schrottwerk-save-v1';
 const AUDIO_KEY = 'schrottwerk_audio_v1';
@@ -19,6 +20,7 @@ export const progress = {
   ach: [],                // freigeschaltete Erfolge (IDs)
   blade: 1,               // Schärfe der Schneidwerkzeuge (1 = scharf, 0 = stumpf)
   goals: cleanGoals(null), // Tagesaufträge, Zähler, Tutorial erledigt
+  cut: {},                // Schnittwerte pro Material: { blech: [n, f] } (bleibt bei Werk-Stufe)
 };
 
 function emptyStats() {
@@ -64,6 +66,7 @@ function buildSnapshot() {
     ach: cleanAch(progress.ach),
     blade: cleanBlade(progress.blade),
     goals: cleanGoals(progress.goals),
+    cut: cleanCut(progress.cut, Object.keys(CONFIG.scrap)),
   };
 }
 
@@ -121,7 +124,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals) },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals), cut: cleanCut(d.cut, Object.keys(CONFIG.scrap)) },
   };
 }
 
@@ -136,6 +139,7 @@ function applyState(state) {
   progress.ach = cleanAch(state.ach);
   progress.blade = cleanBlade(state.blade ?? 1);
   progress.goals = cleanGoals(state.goals);
+  progress.cut = cleanCut(state.cut, Object.keys(CONFIG.scrap));
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -153,6 +157,16 @@ export function load() {
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(buildSnapshot()));
+  } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
+}
+
+/** Speichert nur die Schnittwerte in den vorhandenen Spielstand (mitten am Tag, ohne Geld und Tag anzufassen). */
+export function saveCut() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    const d = raw ? JSON.parse(raw) : { ...buildSnapshot(), money: 0, totalEarned: 0, tierEarned: 0 };
+    d.cut = cleanCut(progress.cut, Object.keys(CONFIG.scrap));
+    localStorage.setItem(KEY, JSON.stringify(d));
   } catch (e) { /* Speichern nicht möglich, Spiel läuft trotzdem */ }
 }
 
