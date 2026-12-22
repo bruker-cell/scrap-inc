@@ -21,6 +21,8 @@ import {
   applyInstanceHue, batchSigns, floorPaintTexture, VACUUM_RING_PRESET, tuneVacuumRingMaterial, tuneBloomPass, mergeStaticGroupByMaterial, createFactoryAmbience,
 } from './visuals.js';
 import { createLife, addHeapShadows, HEAP_COLLIDERS, WINDOWS } from './life.js';
+import { createAreas, EXTRA_SCRAP_SPECS, extraScrapMesh, onExtraScrap } from './areas.js';
+import { rollScrapType, scrapUnlocked } from './scrap.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -230,9 +232,12 @@ try {
   composer = null;
   bloomPass = null;
 }
+let areas = null;   // Anbauten (areas.js), entstehen nach der Halle
 function renderFrame() {
+  areas?.beginCull(camera);
   if (composer) composer.render();
   else renderer.render(scene, camera);
+  areas?.endCull();
 }
 
 const staticHallGroup = new THREE.Group();
@@ -429,8 +434,11 @@ const lowerWallMats = [];
   }
   wallBox(0.6, ROOM.h - EL.h, EL.w, ORANGE, -(ROOM.x + 0.3), EL.h + (ROOM.h - EL.h) / 2, 0);
   // Rückwand (Süd)
-  wallBox(ROOM.x * 2 + 1.2, 2, 0.6, GREEN, 0, 1, ROOM.z + 0.3);
-  wallBox(ROOM.x * 2 + 1.2, ROOM.h - 2, 0.6, ORANGE, 0, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3);
+  for (const sx of [-1, 1]) {                 // Öffnung 4 x 3,4 m zum Anbau
+    wallBox(10.6, 2, 0.6, GREEN, sx * 7.3, 1, ROOM.z + 0.3, true);
+    wallBox(10.6, ROOM.h - 2, 0.6, ORANGE, sx * 7.3, 2 + (ROOM.h - 2) / 2, ROOM.z + 0.3, true);
+  }
+  wallBox(4, ROOM.h - 3.4, 0.6, ORANGE, 0, 3.4 + (ROOM.h - 3.4) / 2, ROOM.z + 0.3, true);
   // Nordwand mit Toröffnung
   const sideW = (ROOM.x * 2 - GATE.w) / 2;
   for (const sx of [-1, 1]) {
@@ -502,6 +510,7 @@ const propColliders = buildProps(scene, { ROOM, GATE, EL, PIT });
 batchSigns(scene);
 function syncTierTheme() {
   applyTierTheme(scene, renderer, activeTier(), { upperWallMats, lowerWallMats });
+  areas?.sync(activeTier());
 }
 syncTierTheme();
 
@@ -836,6 +845,19 @@ craneRails.bridge.position.z = -6;
 craneRails.bridge.add(craneTrolley);
 mergeStaticGroupByMaterial(craneRails.bridge, { splitByShadow: true, namePrefix: 'mergedCraneBridge' });
 mergeFlatColorStaticGroup(craneRails.bridge, { namePrefix: 'mergedCraneBridgeCol', castShadow: false });
+// Einfarbige Schienen-Teile (5 InstancedMeshes) zu 1 Draw Call bündeln: schafft Platz für die neuen Schrottarten
+craneRails.bridge.userData.dynamic = true;
+for (const im of craneRails.root.children.filter((ch) => ch.isInstancedMesh && !ch.material.map)) {
+  for (let i = 0; i < im.count; i++) {
+    const m = new THREE.Mesh(im.geometry, im.material);
+    im.getMatrixAt(i, m.matrix);
+    m.matrix.decompose(m.position, m.quaternion, m.scale);
+    m.receiveShadow = true;
+    craneRails.root.add(m);
+  }
+  craneRails.root.remove(im);
+}
+mergeFlatColorStaticGroup(craneRails.root, { namePrefix: 'mergedCraneRailCol', castShadow: false });
 
 const craneProcMeshes = [];
 const craneProcBody = new THREE.Mesh(
@@ -962,6 +984,8 @@ const updateDust = createDust(scene, { ROOM });
 const sparks = new Particles(scene, { max: 140, size: 0.16, gravity: 9 });
 const puffs = new Particles(scene, { max: 100, size: 0.55, gravity: -0.4 });
 const vacParticles = new Particles(scene, { max: 120, size: 0.14, gravity: 0 });
+areas = createAreas(scene, { rim: RIM_OPTS, sparks });
+areas.sync(activeTier());
 
 // Draußen: Sonne (Schrottplatz, Kräne und Laster kommen aus life.js)
 (function buildOutside() {
@@ -1545,9 +1569,7 @@ loadHeroModel('./assets/models/dropoff_pit.glb', (gltf) => {
 // ---------- Schrott ----------
 const scrapTypes = Object.keys(CONFIG.scrap);
 function pickScrapType() {
-  let r = Math.random();
-  for (const t of scrapTypes) { r -= CONFIG.scrap[t].chance; if (r <= 0) return t; }
-  return scrapTypes[0];
+  return rollScrapType(activeTier());
 }
 const scrapMats = {};
 const shinyScrapMats = {};
@@ -1616,8 +1638,9 @@ const SCRAP_GLB_SPECS = {
   motor:      { node: 'ScrapMotor',   scale: 1.15, half: 0.145 },
   elektronik: { node: 'ScrapBoard',   scale: 1.15, half: 0.045 },
   bitcoin:    { node: 'ScrapBitcoin', scale: 1.25, half: 0.065 },
+  ...EXTRA_SCRAP_SPECS,
 };
-const SCRAP_KIND_KEYS = ['blech', 'motor', 'elektronik', 'bitcoin'];
+const SCRAP_KIND_KEYS = Object.keys(SCRAP_GLB_SPECS);
 const NORMAL_INSTANCE_COLOR = new THREE.Color(1, 1, 1);
 const SHINY_INSTANCE_COLOR = new THREE.Color(2.05, 1.65, 0.42);
 const SCRAP_HUES = [0, 0, 0.6, 1.9, 2.9, 3.9, 4.9];   // Farbdrehung (Radiant), damit nicht jede Dose gleich aussieht
@@ -1628,7 +1651,7 @@ const scrapInstancing = {
   failed: false,
   byKind: {},
   meshes: [],
-  owners: { blech: [], motor: [], elektronik: [], bitcoin: [] },
+  owners: Object.fromEntries(SCRAP_KIND_KEYS.map((k) => [k, []])),
   bitcoinMat: null,
 };
 
@@ -1645,11 +1668,12 @@ function scrapKindOf(obj) {
 
 const floorScrap = [];   // liegt am Boden und kann aufgehoben werden
 let scrapBotsRef = [];
+const scrapCounts = {};
 
 function syncScrapInstances() {
   if (!scrapInstancing.ready) return;
-  const counts = { blech: 0, motor: 0, elektronik: 0, bitcoin: 0 };
-  for (const k of SCRAP_KIND_KEYS) scrapInstancing.owners[k].length = 0;
+  const counts = scrapCounts;
+  for (const k of SCRAP_KIND_KEYS) { counts[k] = 0; scrapInstancing.owners[k].length = 0; }
 
   const pushInstance = (g, raycastOwner) => {
     const kind = scrapKindOf(g);
@@ -1666,12 +1690,13 @@ function syncScrapInstances() {
       im.setMatrixAt(idx, g.matrixWorld);
       im.setColorAt(idx, NORMAL_INSTANCE_COLOR);
     }
-    im.geometry.attributes.aHue.array[idx] = g.userData.bitcoin || g.userData.shiny ? 0 : SCRAP_HUES[g.id % SCRAP_HUES.length];
+    im.geometry.attributes.aHue.array[idx] = g.userData.bitcoin || g.userData.shiny || SCRAP_GLB_SPECS[kind].fixedHue ? 0 : SCRAP_HUES[g.id % SCRAP_HUES.length];
     scrapInstancing.owners[kind][idx] = raycastOwner;
     counts[kind] = idx + 1;
   };
 
   for (let i = 0; i < floorScrap.length; i++) {
+    if (!areas.annexSeen && areas.inAnnex(floorScrap[i])) continue;   // Lager hinter der Wand nicht zeichnen
     pushInstance(floorScrap[i], floorScrap[i]);
   }
   for (let i = 0; i < scrapBotsRef.length; i++) {
@@ -1686,6 +1711,7 @@ function syncScrapInstances() {
     const im = scrapInstancing.byKind[k];
     if (!im) continue;
     im.count = counts[k];
+    im.visible = im.count > 0;   // leere Arten kosten keinen Draw Call
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.geometry.attributes.aHue.needsUpdate = true;
@@ -1703,7 +1729,7 @@ function syncScrapInstances() {
           const list = [];
           for (const kind of SCRAP_KIND_KEYS) {
             const spec = SCRAP_GLB_SPECS[kind];
-            const node = gltf.scene.getObjectByName(spec.node);
+            const node = extraScrapMesh(kind) || gltf.scene.getObjectByName(spec.node);
             let mesh = node && node.isMesh ? node : null;
             if (!mesh && node) {
               node.traverse((ch) => { if (!mesh && ch.isMesh) mesh = ch; });
@@ -1759,6 +1785,16 @@ function syncScrapInstances() {
   }
 })();
 
+onExtraScrap((kind, mesh) => {   // Blender-Modell ist da: einfachen Ersatz austauschen
+  const im = scrapInstancing.byKind[kind];
+  if (!im) return;                // scrap_pack.glb lädt noch und nimmt gleich das richtige Modell
+  const geo = mesh.geometry.clone();
+  geo.setAttribute('aHue', im.geometry.attributes.aHue);
+  im.geometry = geo;
+  im.material.roughness = mesh.material.roughness;
+  im.material.metalness = mesh.material.metalness;
+});
+
 function makeBitcoinScrap() {
   const g = new THREE.Group();
   const half = scrapInstancing.ready ? SCRAP_GLB_SPECS.bitcoin.half : 0.05;
@@ -1780,7 +1816,7 @@ function makeScrap(type, shiny = false) {
   const safeType = SCRAP_GLB_SPECS[type] ? type : 'elektronik';
   let half = scrapInstancing.ready
     ? SCRAP_GLB_SPECS[safeType].half
-    : (type === 'blech' ? 0.18 : type === 'motor' ? 0.19 : 0.04);
+    : (EXTRA_SCRAP_SPECS[type]?.half ?? (type === 'blech' ? 0.18 : type === 'motor' ? 0.19 : 0.04));
   if (!scrapInstancing.ready) {
     const mk = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
     if (type === 'blech') {
@@ -1798,6 +1834,9 @@ function makeScrap(type, shiny = false) {
         const c = mk(scrapGeo.motorCoil, coilMat, sx, 0, 0);
         c.rotation.y = Math.PI / 2;
       }
+    } else if (extraScrapMesh(type)) {
+      const ex = extraScrapMesh(type);
+      mk(ex.geometry, shiny ? shinyScrapMats[type] : ex.material);
     } else {
       mk(scrapGeo.board, shiny ? shinyScrapMats.elektronik : pcbMat);
       mk(scrapGeo.pcbGold, shiny ? shinyChipMat : chipGoldMat, 0, 0, 0.145);
@@ -2224,6 +2263,7 @@ function startDay(forcedEventId = null) {
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
   for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap'));
+  areas.fillStock(floorScrap, makeScrap);
 }
 startDay();
 
@@ -2576,6 +2616,7 @@ function applyImportedSaveState() {
   resetCrane();
   syncFactoryUpgrades();
   syncTierTheme();
+  areas.takeNews();
   updateMilestoneHud(true);
   $('money').textContent = '$' + state.money.toLocaleString('de-DE');
   $('day-num').textContent = 'TAG ' + state.day;
@@ -2732,12 +2773,15 @@ function lookTarget(maxReach = stat('reach')) {
   if (shredders[1].root.visible) targets.push(shredders[1].hopperHit, shredders[1].machineBody);
   if (press.root.visible) targets.push(press.hit);
   targets.push(dropoffPit.hit);
+  areas.addTargets(targets);
   const hits = ray.intersectObjects(targets, !scrapInstancing.ready);
   for (const h of hits) {
     if (h.object === shredders[0].machineBody || h.object === shredders[1].machineBody) return null;
     if (h.object.userData.hopper) return { kind: 'hopper', shredderIndex: h.object.userData.shredderIndex || 0, point: h.point };
     if (h.object.userData.press) return { kind: 'press', point: h.point };
     if (h.object.userData.pit) return { kind: 'pit', point: h.point };
+    if (areas.separated(player.x, player.z, h.point.x, h.point.z)) return null;   // Wand dazwischen
+    if (h.object.userData.area !== undefined) return { kind: 'area', area: h.object.userData.area, point: h.point };
     if (h.object.isInstancedMesh && h.object.userData.scrapKind && h.instanceId !== undefined) {
       const o = scrapInstancing.owners[h.object.userData.scrapKind]?.[h.instanceId];
       if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
@@ -2780,6 +2824,7 @@ const projMats = {
   elektronik: new THREE.MeshStandardMaterial({ color: 0x2fa8d8, roughness: 0.35, metalness: 0.4 }),
   gold: new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xff9d00, emissiveIntensity: 0.7, roughness: 0.25, metalness: 0.8 }),
 };
+for (const t of scrapTypes) projMats[t] ||= new THREE.MeshStandardMaterial({ color: CONFIG.scrap[t].color, roughness: 0.4, metalness: 0.35 });
 function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   const key = (item && (item.bitcoin || item.shiny)) ? 'gold' : itemType(item);
   const mesh = new THREE.Mesh(projGeo, projMats[key] || projMats.blech);
@@ -2796,9 +2841,10 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   });
 }
 
-function awardPitScrap(item, originPos = null) {
+// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl, label = Text im Geld-Feed
+function awardPitScrap(item, originPos = null, opts = null) {
   if (!item) return;
-  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult());
+  let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult() * (opts?.mult ?? 1));
   wearBlade();
   let isCrit = false;
   if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
@@ -2824,16 +2870,19 @@ function awardPitScrap(item, originPos = null) {
   addEarned(payout);
   life.payout();
   recordScrap(item);
-  state.pitCount = (state.pitCount || 0) + 1;
-  state.pitEarned = (state.pitEarned || 0) + payout;
-  state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
-  updatePitDisplay(state.pitCount, state.pitEarned);
+  if (!opts) {
+    state.pitCount = (state.pitCount || 0) + 1;
+    state.pitEarned = (state.pitEarned || 0) + payout;
+    state.pitSpinBoost = Math.min(2.2, (state.pitSpinBoost || 0) + 0.85);
+    updatePitDisplay(state.pitCount, state.pitEarned);
+  }
 
   const bx = originPos ? originPos.x : PIT.x;
   const by = originPos ? Math.max(-0.4, originPos.y) : -0.3;
   const bz = originPos ? originPos.z : PIT.z;
   sparks.burst(bx, by, bz, isCrit ? 14 : 9, 2.8, 0.55, item.bitcoin ? 0xffd24a : 0x28d7ff);
-  const popPos = new THREE.Vector3(PIT.x + rand(-0.6, 0.6), 0.75, PIT.z + rand(-0.6, 0.6));
+  const popPos = new THREE.Vector3((opts?.x ?? PIT.x) + rand(-0.6, 0.6), opts?.y ?? 0.75, (opts?.z ?? PIT.z) + rand(-0.6, 0.6));
+  const feedLabel = opts?.label ? ` ${opts.label}` : '';
   const isBtc = !!(item && item.bitcoin);
   popup(popPos, (isBtc ? '₿ ' : '') + '+$' + payout + (isCrit ? ' CRIT!' : ''), { color: isBtc || isCrit ? '#ffd24a' : '#7dff9a' });
   if (isBtc) {
@@ -2843,17 +2892,37 @@ function awardPitScrap(item, originPos = null) {
     playPayoutSound('bitcoin');
     addShake(0.11);
   } else if (isCrit) {
-    pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
+    pushMoneyFeed(`+$${payout}${feedLabel} CRIT!`, 'crit');
     if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('crit');
     addShake(0.055);
   } else {
-    pushMoneyFeed(`+$${payout}`, 'normal');
+    pushMoneyFeed(`+$${payout}${feedLabel}`, 'normal');
     if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('normal');
     addShake(0.022);
   }
   playShredSound();
+}
+
+// Verkauf an der Spezialmaschine eines Anbaus (nur 'ihr' Schrott)
+function awardAreaScrap(item, i) {
+  const p = areas.dropPos(i);
+  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z, label: areas.label(i).toUpperCase() });
+  areas.pulse(i);
+}
+function dropBucketIntoArea(i) {
+  const from = new THREE.Vector3(player.x, 1.15, player.z);
+  let k, n = 0;
+  while ((k = areas.matchIndex(i, state.bucket)) >= 0) {
+    const it = state.bucket.splice(k, 1)[0];
+    spawnShotProjectile(it, from, areas.dropPos(i), () => awardAreaScrap(it, i));
+    n++;
+  }
+  if (!n) { blip(140, 0.15); return; }
+  addShake(0.028);
+  addRecoil(0.012);
+  updateBucketModel();
 }
 
 function dropBucketIntoPit() {
@@ -2889,6 +2958,8 @@ function useBucket() {
   if (tg.kind === 'scrap') {
     if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
     blip(520);
+  } else if (tg.kind === 'area') {
+    dropBucketIntoArea(tg.area);
   } else if (tg.kind === 'pit' && state.bucket.length) {
     dropBucketIntoPit();
   } else if (tg.kind === 'hopper' && state.bucket.length) {
@@ -2923,6 +2994,8 @@ const PRESS_COL = { x0: PRESS.x - PRESS.w / 2 - 0.3, x1: PRESS.x + PRESS.w / 2 +
 function blocked(x, z) {
   const cab = state.elevOpen && Math.abs(z) < EL.w / 2 - 0.4 && x < -ROOM.x + 0.5 && x > -ROOM.x - 2.8;
   if (cab) return false;
+  const annex = areas.blocks(x, z);
+  if (annex !== null) return annex;
   if (x < -ROOM.x + 0.5 || x > ROOM.x - 0.5 || z < -ROOM.z + 0.5 || z > ROOM.z - 0.5) return true;
   if (Math.hypot(x - PIT.x, z - PIT.z) < PIT.playerColRadius) return true;
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
@@ -2971,7 +3044,7 @@ function tick(dt) {
   if (state.phase === 'day' || state.phase === 'evening') {
     state.dayClock += dt;
     if (!state.clearSec && state.deliveryTimes.length && state.nextDelivery >= state.deliveryTimes.length &&
-        state.announceLeft <= 0 && floorScrap.length === 0 && flyingProjectiles.length === 0 && state.bucket.length === 0) {
+        state.announceLeft <= 0 && !floorScrap.some(areas.isHallScrap) && flyingProjectiles.length === 0 && state.bucket.length === 0) {
       state.clearSec = state.dayClock;
       pushMoneyFeed(`⏱️ HALLE LEER: ${fmtClock(state.clearSec)}`, 'event');
     }
@@ -3062,7 +3135,7 @@ function tick(dt) {
       const dx = player.x - g.position.x;
       const dz = player.z - g.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist <= magnetR && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
+      if (dist <= magnetR && !areas.separated(player.x, player.z, g.position.x, g.position.z) && bucketSlots() + scrapObjWeight(g) <= stat('slots')) {
         if (dist < 0.85) {
           if (collectScrapObj(g)) blip(560, 0.06, 0.09);
         } else {
@@ -3098,13 +3171,16 @@ function tick(dt) {
     nozzleTip.getWorldPosition(tmpNozzle);
     camera.getWorldDirection(tmpCamDir);
     const tgVac = lookTarget(vacRange);
-    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press' || tgVac.kind === 'pit') && state.bucket.length > 0) {
+    if (tgVac && (tgVac.kind === 'hopper' || tgVac.kind === 'press' || tgVac.kind === 'pit' || (tgVac.kind === 'area' && areas.matchIndex(tgVac.area, state.bucket) >= 0)) && state.bucket.length > 0) {
       vacFireTimer -= dt;
       if (vacFireTimer <= 0) {
         vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
-        const item = state.bucket.pop();
+        const item = tgVac.kind === 'area' ? state.bucket.splice(areas.matchIndex(tgVac.area, state.bucket), 1)[0] : state.bucket.pop();
         let onArrive = null;
-        if (tgVac.kind === 'pit') {
+        if (tgVac.kind === 'area') {
+          tmpTargetPos.copy(areas.dropPos(tgVac.area));
+          onArrive = () => awardAreaScrap(item, tgVac.area);
+        } else if (tgVac.kind === 'pit') {
           tmpTargetPos.set(PIT.x + rand(-0.6, 0.6), -0.85, PIT.z + rand(-0.5, 0.5));
           const arrivePos = tmpTargetPos.clone();
           onArrive = () => awardPitScrap(item, arrivePos);
@@ -3145,7 +3221,7 @@ function tick(dt) {
         if (g.userData.falling || g.userData.carriedByBot) continue;
         tmpToObj.subVectors(g.position, camera.position);
         const camDist = tmpToObj.length();
-        if (camDist > vacRange) continue;
+        if (camDist > vacRange || areas.separated(player.x, player.z, g.position.x, g.position.z)) continue;
         const dot = camDist > 0.001 ? tmpCamDir.dot(tmpToObj.divideScalar(camDist)) : 1;
         if (dot > vacMinDot || camDist < 1.8) {
           if (bucketSlots() + scrapObjWeight(g) > stat('slots')) continue;
@@ -3342,11 +3418,11 @@ function tick(dt) {
           bot.mesh.rotation.y = Math.atan2(dx, dz);
         }
       } else {
-        if (!bot.targetObj || !floorScrap.includes(bot.targetObj) || bot.targetObj.userData.falling || bot.targetObj.userData.carriedByBot) {
+        if (!bot.targetObj || !floorScrap.includes(bot.targetObj) || bot.targetObj.userData.falling || bot.targetObj.userData.carriedByBot || areas.inAnnex(bot.targetObj)) {
           bot.targetObj = null;
           let best = null, bestD = Infinity;
           for (const g of floorScrap) {
-            if (g.userData.falling || g.userData.carriedByBot) continue;
+            if (g.userData.falling || g.userData.carriedByBot || areas.inAnnex(g)) continue;
             const targetedByOther = bots.some((other, oi) => oi !== i && oi < activeBots && other.targetObj === g);
             const d = Math.hypot(g.position.x - bot.x, g.position.z - bot.z) + (targetedByOther ? 20 : 0);
             if (d < bestD) { bestD = d; best = g; }
@@ -3453,11 +3529,11 @@ function tick(dt) {
 
     if (crane.mode === 'idle') {
       crane.clawY += (CRANE_REST_CLAW_Y - crane.clawY) * Math.min(1, dt * 6);
-      if (!crane.targetObj || !floorScrap.includes(crane.targetObj) || crane.targetObj.userData.falling || crane.targetObj.userData.carriedByBot) {
+      if (!crane.targetObj || !floorScrap.includes(crane.targetObj) || crane.targetObj.userData.falling || crane.targetObj.userData.carriedByBot || areas.inAnnex(crane.targetObj)) {
         crane.targetObj = null;
         let best = null, bestScore = Infinity;
         for (const g of floorScrap) {
-          if (g.userData.falling || g.userData.carriedByBot) continue;
+          if (g.userData.falling || g.userData.carriedByBot || areas.inAnnex(g)) continue;
           const d = Math.hypot(g.position.x - crane.x, g.position.z - crane.z);
           const score = d + (g.position.z < -4 ? -6 : 0);
           if (score < bestScore) { bestScore = score; best = g; }
@@ -3799,6 +3875,7 @@ function tick(dt) {
 
   shaft.material.opacity = state.gateOpen;
   life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
+  areas.update(dt, player);
   vacParticles.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
 
@@ -3841,13 +3918,15 @@ function tick(dt) {
   $('hint').textContent = !tg
     ? (nearPit && state.bucket.length
       ? '[E / LMB] In Schacht werfen'
-      : (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
+      : areas.gateHint(player) || (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
     : tg.kind === 'scrap'
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
       : tg.kind === 'pit'
         ? (state.bucket.length
           ? '[E / LMB] In Schacht werfen'
           : 'Abgabe-Schacht – erst Schrott sammeln')
+        : tg.kind === 'area'
+          ? areas.hintFor(tg.area, state.bucket, hasVac)
         : tg.kind === 'press'
           ? (state.bucket.length
             ? (hasVac ? `Linksklick halten: in Presse schießen (+${pressPct}%)` : 'Klick: Eimer in Hydraulik-Presse kippen')
@@ -3978,6 +4057,8 @@ function nextDay() {
   } else {
     banner('Tag ' + state.day + ' beginnt', 3);
   }
+  const news = areas.takeNews();
+  if (news) { banner(news.banner, 6); pushMoneyFeed(news.feed, 'event'); }
   try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* Browser verlangt einen Klick */ }
   setTimeout(() => { if (!document.pointerLockElement && state.phase === 'day' && !isSaveModalOpen()) $('overlay').style.display = 'flex'; }, 400);
 }
@@ -4013,6 +4094,8 @@ window.__game = {
   look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; },
   use: useBucket,
   life,
+  areas,
+  makeScrap, awardPitScrap, blocked, tick, renderFrame, camera, scene,
   lookTarget,
   pushMoneyFeed,
 };
@@ -4049,7 +4132,7 @@ if (params.get('tree') === '1') {
   // Demo: leichter Blick nach unten vom Start, damit der Abgabe-Schacht eindrucksvoll im Bild steht
   player.pitch = -0.14;
   // Zusätzlicher satter Schrott-Haufen direkt in der Lieferzone
-  const demoTypes = ['blech', 'motor', 'elektronik'];
+  const demoTypes = scrapTypes.filter((t) => scrapUnlocked(t, activeTier()));
   for (let i = 0; i < 24; i++) {
     const isBtc = i === 3 || i === 17;
     const isShiny = !isBtc && (i % 6 === 0);

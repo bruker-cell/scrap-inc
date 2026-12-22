@@ -1054,7 +1054,7 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
   };
   // Ostwand & Südwand
   trim(trimT, ROOM.z * 2, ROOM.x - trimT / 2, 0);
-  trim(ROOM.x * 2, trimT, 0, ROOM.z - trimT / 2);
+  for (const sx of [-1, 1]) trim(ROOM.x - 2.3, trimT, sx * (ROOM.x + 2.3) / 2, ROOM.z - trimT / 2);   // Tor zum Anbau freilassen
   // Westwand (Aufzug freilassen)
   const westSeg = ROOM.z - EL.w / 2;
   for (const sz of [-1, 1]) trim(trimT, westSeg, -ROOM.x + trimT / 2, sz * (EL.w / 2 + westSeg / 2));
@@ -1509,7 +1509,8 @@ export function buildProps(scene, { ROOM, GATE, EL, PIT = null }) {
     { x: ROOM.x - 0.07,  y: 2.26, z: 0, sx: 0.10, sy: 0.12, sz: ROOM.z * 2 - 2.0 },
     { x: -ROOM.x + 0.07, y: 2.26, z: -(EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
     { x: -ROOM.x + 0.07, y: 2.26, z:  (EL.w / 2 + (ROOM.z - EL.w / 2) / 2), sx: 0.10, sy: 0.12, sz: ROOM.z - EL.w / 2 - 1.0 },
-    { x: 0, y: 2.26, z: ROOM.z - 0.07, sx: ROOM.x * 2 - 2.0, sy: 0.12, sz: 0.10 },
+    { x: -6.65, y: 2.26, z: ROOM.z - 0.07, sx: 8.7, sy: 0.12, sz: 0.10 },
+    { x: 6.65, y: 2.26, z: ROOM.z - 0.07, sx: 8.7, sy: 0.12, sz: 0.10 },
     { x: (GATE.w / 2 + (ROOM.x - GATE.w / 2) / 2), y: 2.26, z: -ROOM.z + 0.07, sx: ROOM.x - GATE.w / 2 - 1.0, sy: 0.12, sz: 0.10 },
   ];
   const boxBodies = [];
