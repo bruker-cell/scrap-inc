@@ -17,7 +17,7 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=20`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=21`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -43,6 +43,8 @@
   - Drehzahl und Vorschub am Pult (F), je 5 Stufen, sofort sichtbarer Tipp, keine Formeln (Pauls Wunsch): optimal bis +35 % Geld, 25 % schneller, 40 % weniger Verschleiß; nie schlechter als vorher (Save-Feld `cut`).
   - 5 neue Schrottarten (Reifen, Fass, Kabel ab Stufe 2, Akku ab 3, Turbine ab 4) und je ein Anbau mit Spezialmaschine (+60 % für „ihren“ Schrott).
   - Nicht geprüft: echter Spieltest, Klang nach Gehör, Bildrate auf echter Grafikkarte, Optik ab Stufe 5. Gerechnet, nicht gespielt: Schnittwerte bringen ca. +13 % (nie eingestellt) bis +37 % (perfekt), Aufträge an Tag 1 ca. +30 %. Prestige kommt dadurch früher (`prestige.baseTarget` prüfen).
+
+- **Ruhigerer Bildschirm (2026-12-23, Pauls Wunsch „zu viel gleichzeitig“):** Schilder-Stapel unter der Geld-Karte entfernt, höchstens 3 Geldzahlen (kleiner, zählen zusammen), keine doppelten Meldungen (Auftrag, Erfolg, Messer, Crit, Event-Bonus). Erledigte Aufträge blenden nach 4 s aus, Event-Erklärung nach 12 s, Ton/Save-Leiste nur ohne Mausfang (Esc). Leuchten ca. 20 bis 25 % schwächer: `tuneBloomPass`, `HALO_DIM`, `ledIntensity` in `visuals.js`, Funken und Sog in `feel.js`.
 
 ---
 

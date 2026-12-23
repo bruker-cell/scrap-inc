@@ -3,7 +3,7 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=20`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=21`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
 - `life.js`: Lebendige Halle (Arbeiter-Roboter, Schrottplatz + Laster + Kräne draußen, Decken-Förderer, Lüfter, Schrottberge, Sonnenstrahlen); `life.update()` pro Frame, `life.payout()` bei Geld, `life.blocks()` für Kollision
@@ -29,7 +29,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 3. **Großer farbiger Skilltree** (76 Knoten, 4 Äste) mit „Nächster Tag“-Knopf.
 4. **Kantiger Low-Poly-Look** in Orange, Grün und Blau (Referenz: *Can ’Em All*, *Lost Bitcoin*, *One Man’s Trash*).
 5. **Automatisierung als Belohnung** (Förderband, Sammel-Bots, 2. Schredder, Schmelzofen, Presse, Überkopf-Kran).
-6. **Viel Zahlen-Feedback** (gestapelte `+$`-Badges, Crits, Kombos, Bitcoins, Micro-Shake).
+6. **Viel Zahlen-Feedback** (fliegende `+$`-Zahlen, Crits, Kombos, Bitcoins, Micro-Shake), aber ruhig: höchstens 3 Zahlen gleichzeitig, jede Einnahme nur einmal zeigen, `pushMoneyFeed` nur für Neuigkeiten (Pauls Wunsch).
 7. **Meta-Progression:** Gekaufte Upgrades bleiben aktiv; Prestige-Ausbau („Werk-Stufe“) bringt dauerhafte Multiplikatoren, Startpunkte und neue Hallen-Themes (`?tier=2|3`).
 
 ## 3. Blender-Pipeline & 3D-Asset-Regeln
@@ -60,7 +60,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
   - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
   - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
   - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.
-- **Bloom & Farben:** `tuneBloomPass(bloomPass)` (`threshold: 0.94`, `strength: 0.30`) und `tuneVacuumRingMaterial` nutzen, damit Cyan-Ringe satt Cyan bleiben und unter ACES nicht weiß ausbrennen.
+- **Bloom & Farben:** `tuneBloomPass(bloomPass)` (`threshold: 0.94`, `strength: 0.23`) und `tuneVacuumRingMaterial` nutzen, damit Cyan-Ringe satt Cyan bleiben und unter ACES nicht weiß ausbrennen.
 - **UI & Save:**
   - **Kein `alert()` / `confirm()` / `prompt()`** – nur Inline-Modals/Toasts.
   - Save-Kompatibilität (v1/v2/v3) und alle 76 bestehenden Node-IDs in `config.js` beibehalten.

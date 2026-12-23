@@ -2005,7 +2005,6 @@ function wearBlade(item) {
   cutUi.piece(itemType(item));
   const warnAt = CONFIG.wear?.warnAt ?? 0.35;
   if (before >= warnAt && progress.blade < warnAt) {
-    pushMoneyFeed('🔧 MESSER STUMPF: im Skilltree nachschleifen', 'event');
     banner('Messer werden stumpf! Weniger Geld pro Teil. Im Skilltree nachschleifen.', 4);
   }
 }
@@ -2071,7 +2070,7 @@ const goals = createGoals({
   forceTutorial: params.get('tutorial') === '1', noTutorial: params.has('tree'),
   tier: activeTier, player: () => player, hasPress: () => levelOf('r4') > 0 || levelOf('r11') > 0,
   pit: PIT, elevator: new THREE.Vector3(-ROOM.x + 0.7, 0, 0), gate: { x: 0, z: -9 }, slotsUsed: () => bucketSlots(),
-  banner: (t, s) => banner(t, s), feed: (t, k) => pushMoneyFeed(t, k), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
+  banner: (t, s) => banner(t, s), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
   modalOpen: () => isSaveModalOpen(), closeStats: () => closeStatsModal(),
 });
 
@@ -2105,35 +2104,18 @@ function banner(text, sec = 3) {
   banner.t = setTimeout(() => (b.style.opacity = 0), sec * 1000);
 }
 
-let popupSlot = 0;
-let lastPopupTime = 0;
-function popup(worldPos, text, opts = {}) {
-  const v = worldPos.clone().project(camera);
-  if (v.z > 1) return;
-  const now = performance.now();
-  popupSlot = now - lastPopupTime < 650 ? (popupSlot + 1) % 5 : 0;
-  lastPopupTime = now;
-  const el = document.createElement('div');
-  el.className = 'pop'; el.textContent = text;
-  if (opts.color) el.style.color = opts.color;
-  el.style.left = ((v.x + 1) / 2) * innerWidth + 'px';
-  el.style.top = (((1 - v.y) / 2) * innerHeight - popupSlot * 26) + 'px';
-  document.body.appendChild(el);
-  requestAnimationFrame(() => { el.style.transform = 'translateY(-50px)'; el.style.opacity = 0; });
-  setTimeout(() => el.remove(), 1100);
-}
-
+// Nur für Neuigkeiten. Einnahmen zeigt allein feel.money, sonst steht jeder Verkauf mehrfach im Bild.
 function pushMoneyFeed(text, kind = 'normal') {
   const feed = $('money-feed');
-  if (!feed || feel.plate(text, kind)) return;
+  if (!feed) return;
   const el = document.createElement('div');
   el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : kind === 'event' ? ' event' : kind === 'press' ? ' press' : '');
   el.textContent = text;
   feed.prepend(el);
-  while (feed.children.length > 5) feed.lastElementChild.remove();
+  while (feed.children.length > 2) feed.lastElementChild.remove();
   requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); }, 1150);
-  setTimeout(() => el.remove(), 1550);
+  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); }, 2200);
+  setTimeout(() => el.remove(), 2600);
 }
 
 // ---------- Eimer & Sauger-Kanone in der Hand ----------
@@ -2352,8 +2334,7 @@ function countScrap(item) {
 
 function announceAchievements(list) {
   if (!list || !list.length) return;
-  for (const a of list) pushMoneyFeed(`🏆 ERFOLG: ${a.icon} ${a.name}`, 'event');
-  if (state.phase !== 'tree') banner(`🏆 Erfolg: ${list[0].name}`, 3);
+  if (state.phase !== 'tree') banner(`🏆 Erfolg: ${list.map((a) => a.name).join(', ')}`, 3);
   blip(880, 0.18, 0.1);
   safeSave();
 }
@@ -2581,6 +2562,7 @@ $('overlay').addEventListener('click', () => {
   $('overlay').style.display = 'none';
 });
 document.addEventListener('pointerlockchange', () => {
+  $('hud-tools').hidden = Boolean(document.pointerLockElement); // beim Spielen nicht klickbar, also weg (Esc zeigt sie)
   if (!document.pointerLockElement) {
     mouseDown = false;
     updateVacuumAudio(false);
@@ -2693,7 +2675,7 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   });
 }
 
-// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl, label = Text im Geld-Feed
+// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl
 function awardPitScrap(item, originPos = null, opts = null) {
   if (!item) return;
   let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult() * cutFx(item).value * (opts?.mult ?? 1));
@@ -2711,12 +2693,8 @@ function awardPitScrap(item, originPos = null, opts = null) {
   }
   const evId = state.event?.id;
   const evBoost = Math.max(1, stat('eventBoost') || 1);
-  let hasEventBonus = false;
   if (evId === 'fieber') {
     payout = Math.round(payout * (1 + 0.15 * evBoost));
-    hasEventBonus = true;
-  } else if ((evId === 'gold' && item.shiny) || (evId === 'krypto' && item.bitcoin)) {
-    hasEventBonus = true;
   }
   state.money += payout;
   addEarned(payout);
@@ -2735,24 +2713,16 @@ function awardPitScrap(item, originPos = null, opts = null) {
   const bz = originPos ? originPos.z : PIT.z;
   sparks.burst(bx, by, bz, isCrit ? 14 : 9, 2.8, 0.55, item.bitcoin ? 0xffd24a : 0x28d7ff);
   const popPos = new THREE.Vector3((opts?.x ?? PIT.x) + rand(-0.6, 0.6), opts?.y ?? 0.75, (opts?.z ?? PIT.z) + rand(-0.6, 0.6));
-  const feedLabel = opts?.label ? ` ${opts.label}` : '';
   const isBtc = !!(item && item.bitcoin);
   feel.money(popPos, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal');
   feel.fountain(bx, bz, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal', materialOf(item), opts?.y);
   if (isBtc) {
-    pushMoneyFeed(`+$${payout}`, 'normal');
-    pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('bitcoin');
     addShake(0.11);
   } else if (isCrit) {
-    pushMoneyFeed(`+$${payout}${feedLabel} CRIT!`, 'crit');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('crit');
     addShake(0.055);
   } else {
-    pushMoneyFeed(`+$${payout}${feedLabel}`, 'normal');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('normal');
     addShake(0.022);
   }
@@ -2762,7 +2732,7 @@ function awardPitScrap(item, originPos = null, opts = null) {
 // Verkauf an der Spezialmaschine eines Anbaus (nur 'ihr' Schrott)
 function awardAreaScrap(item, i) {
   const p = areas.dropPos(i);
-  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z, label: areas.label(i).toUpperCase() });
+  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z });
   areas.pulse(i);
 }
 function dropBucketIntoArea(i) {
@@ -3609,7 +3579,6 @@ function tick(dt) {
         goals.event('scrap', { item, via: 'press' });
         const isBtc = !!(item && item.bitcoin);
         feel.money(new THREE.Vector3(press.x, 1.45, press.z), payout, isBtc ? 'bitcoin' : 'press');
-        pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
         playPayoutSound(isBtc ? 'bitcoin' : 'normal');
         if (isBtc) addShake(0.12);
       }
@@ -3670,8 +3639,6 @@ function tick(dt) {
         const shDist = Math.hypot(player.x - sh.x, player.z - sh.z);
         if (shDist < 9) addShake(0.018 * (1 - shDist / 9));
         if (isCrit) {
-          popup(new THREE.Vector3(sh.x, sh.h + 1.1, sh.z), 'CRIT x2!', { color: '#ffd24a' });
-          pushMoneyFeed('CRIT x2!', 'crit');
           sparks.burst(sh.x, sh.h + 0.7, sh.z, 14, 3.0, 0.7, 0xffd24a);
           playPayoutSound('crit');
           addShake(0.07);
@@ -3707,30 +3674,19 @@ function tick(dt) {
         }
         const evId = state.event?.id;
         const evBoost = Math.max(1, stat('eventBoost') || 1);
-        let hasEventBonus = false;
         if (evId === 'fieber') {
           payout = Math.round(payout * (1 + 0.15 * evBoost));
-          hasEventBonus = true;
-        } else if ((evId === 'gold' && g.userData.shiny) || (evId === 'krypto' && g.userData.bitcoin)) {
-          hasEventBonus = true;
         }
         state.money += payout;
         addEarned(payout);
         life.payout();
         feel.money(g.position, payout, g.userData.bitcoin ? 'bitcoin' : g.userData.crit ? 'crit' : 'normal');
         if (g.userData.bitcoin) {
-          pushMoneyFeed(`+$${payout}`, 'normal');
-          pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('bitcoin');
           addShake(0.12);
         } else if (g.userData.crit) {
-          pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('crit');
         } else {
-          pushMoneyFeed(`+$${payout}`, 'normal');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('normal');
         }
         sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
@@ -3774,6 +3730,7 @@ function tick(dt) {
   } else {
     $('combo').hidden = true;
   }
+  $('ev-desc').hidden = state.dayClock > 12; // Erklärung nur am Tagesanfang
   const arrived = state.nextDelivery - (state.announceLeft > 0 ? 1 : 0);
   $('clock').textContent = state.phase === 'day' ? `📦 ${arrived}/${state.deliveryTimes.length}` : '🛗 AUFZUG';
   $('day-num').textContent = 'TAG ' + state.day;

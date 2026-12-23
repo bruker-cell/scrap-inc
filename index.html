@@ -139,20 +139,18 @@
     padding: 8px 15px 9px;
     transform: skewX(-7deg);
     box-shadow: 0 5px 0 #0e1014, 0 10px 24px rgba(0,0,0,.45);
-    min-width: 225px;
+    min-width: 170px;
     z-index: 5;
   }
   .bucket-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 5px; }
   .bucket-title { font-size: 12px; letter-spacing: 1.6px; color: #f27d1a; }
   #bcount { font-size: 22px; color: #fff; text-shadow: 0 2px 0 #000; }
-  #bar { display: block; width: 100%; height: 15px; background: #2a313c; border: 2px solid #0e1014; border-radius: 7px; overflow: hidden; box-sizing: border-box; }
+  #bar { display: block; width: 100%; height: 10px; background: #2a313c; border: 2px solid #0e1014; border-radius: 7px; overflow: hidden; box-sizing: border-box; }
   #barfill { height: 100%; width: 0; background: linear-gradient(90deg, #2ecc71, #f5b82e, #f27d1a); transition: width .12s ease-out; }
-  .bucket-keys { margin-top: 5px; font-size: 11px; letter-spacing: 1.2px; color: #9fb0c4; text-align: right; }
 
   #hint { bottom: 96px; left: 0; right: 0; text-align: center; font-size: 20px; padding: 0 12px; text-shadow: 0 2px 0 #000; z-index: 5; }
-  #banner { top: 20px; left: 240px; right: 270px; text-align: center; font-size: 28px; line-height: 1.12; color: #ffd24a; opacity: 0; transition: opacity .3s; padding: 0 12px; text-shadow: 0 3px 0 #000; z-index: 5; }
+  #banner { top: 20px; left: 240px; right: 270px; text-align: center; font-size: 20px; line-height: 1.15; color: #ffd24a; opacity: 0; transition: opacity .3s; padding: 0 12px; text-shadow: 0 3px 0 #000; z-index: 5; }
   #cross { top: 50%; left: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.6); opacity: .88; z-index: 5; }
-  .pop { position: fixed; pointer-events: none; color: #7dff9a; font-weight: 900; font-size: 22px; text-shadow: 0 2px 0 #000; transition: transform 1s, opacity 1s; z-index: 6; }
 
   /* Startscreen */
   #overlay {
@@ -218,21 +216,20 @@
   /* Unten links: Meilenstein-Hinweis */
   #milestone {
     bottom: 16px; left: 16px;
-    background: rgba(22, 26, 33, .90);
-    border: 2.5px solid #f5f2e8;
+    background: rgba(22, 26, 33, .82);
+    border: 1.5px solid rgba(245, 242, 232, .55);
     border-radius: 10px;
     padding: 7px 13px 8px;
     transform: skewX(-7deg);
-    box-shadow: 0 4px 0 #0e1014, 0 8px 20px rgba(0,0,0,.42);
-    min-width: 210px;
-    max-width: 270px;
+    min-width: 180px;
+    max-width: 230px;
     z-index: 5;
   }
   .ms-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 3px; }
   .ms-lbl { font-size: 10px; letter-spacing: 1.5px; color: #9fb0c4; text-transform: uppercase; }
   #ms-rem { font-size: 11px; font-weight: 900; color: #ffd24a; white-space: nowrap; }
   #ms-rem.ready { color: #3fd17a; }
-  #ms-name { font-size: 14px; color: #fff; text-shadow: 0 2px 0 #000; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ms-name { font-size: 13px; color: #fff; text-shadow: 0 2px 0 #000; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ms-bar { display: block; width: 100%; height: 8px; background: #2a313c; border: 1.5px solid #0e1014; border-radius: 5px; overflow: hidden; box-sizing: border-box; }
   #ms-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #28d7ff, #3fd17a); transition: width .22s ease-out; }
 
@@ -390,7 +387,6 @@
     #bucket { bottom: 10px; right: 10px; min-width: 162px; padding: 6px 10px 7px; }
     #bcount { font-size: 17px; }
     #bar { height: 12px; }
-    .bucket-keys { font-size: 10px; }
     #hint { bottom: 80px; font-size: 15px; }
     #banner { top: 370px; left: 0; right: 0; font-size: 20px; }
     #overlay h1 { font-size: 40px; letter-spacing: 1.5px; -webkit-text-stroke: 1.5px #14171c; }
@@ -456,7 +452,6 @@
     <span id="bcount">0/8</span>
   </div>
   <span id="bar"><div id="barfill"></div></span>
-  <div class="bucket-keys">WASD · LMB</div>
 </div>
 <div id="hint" class="hud"></div>
 <div id="banner" class="hud"></div>
@@ -499,6 +494,6 @@
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<script type="module" src="./main.js?v=20"></script>
+<script type="module" src="./main.js?v=21"></script>
 </body>
 </html>

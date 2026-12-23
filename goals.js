@@ -5,29 +5,25 @@ import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { createOrders, applyEvent, cleanGoals, orderIcon, orderText, fmtTime } from './goals-logic.js';
 
 const CSS = `
-#orders{position:fixed;right:16px;top:190px;width:236px;z-index:5;pointer-events:none;font-weight:900;display:flex;flex-direction:column;gap:7px;transition:transform .45s cubic-bezier(.2,.9,.3,1.15),opacity .3s}
+#orders{position:fixed;right:16px;top:120px;width:200px;z-index:5;pointer-events:none;font-weight:900;display:flex;flex-direction:column;gap:6px;transition:transform .45s cubic-bezier(.2,.9,.3,1.15),opacity .3s}
 #orders.off{transform:translateX(120%);opacity:0}
-#orders .o-head{align-self:flex-end;background:#f27d1a;color:#14171c;border:2.5px solid #161a21;border-radius:8px;padding:2px 11px;font-size:12px;letter-spacing:1.4px;transform:skewX(-7deg);box-shadow:0 3px 0 #0e1014}
-#orders .o-row{position:relative;background:rgba(22,26,33,.93);border:2.5px solid #f5f2e8;border-radius:9px;padding:6px 10px 8px;transform:skewX(-7deg);box-shadow:0 4px 0 #0e1014,0 8px 18px rgba(0,0,0,.4)}
+#orders .o-head{align-self:flex-end;background:#f27d1a;color:#14171c;border:2px solid #161a21;border-radius:7px;padding:1px 9px;font-size:11px;letter-spacing:.6px;transform:skewX(-7deg);box-shadow:0 3px 0 #0e1014}
+#orders .o-row{position:relative;background:rgba(22,26,33,.82);border:1.5px solid rgba(245,242,232,.55);border-radius:8px;padding:4px 9px 6px;transform:skewX(-7deg)}
+#orders .gone{opacity:0;transition:opacity .4s}
 #orders .o-row.hard{border-color:#ffd24a}
 #orders .o-row.late{opacity:.6}
 #orders .o-row.done{background:rgba(24,54,38,.94);border-color:#3fd17a}
 #orders .o-row.hit{animation:oHit .32s ease-out}
 @keyframes oHit{0%{transform:skewX(-7deg) scale(1)}40%{transform:skewX(-7deg) scale(1.045)}100%{transform:skewX(-7deg) scale(1)}}
-#orders .o-txt{display:flex;align-items:baseline;gap:6px;font-size:14px;color:#fff;text-shadow:0 2px 0 #000;white-space:nowrap}
+#orders .o-txt{display:flex;align-items:baseline;gap:6px;font-size:13px;color:#fff;text-shadow:0 2px 0 #000;white-space:nowrap}
 #orders .o-txt i{font-style:normal;font-size:15px}
-#orders .o-sub{display:flex;justify-content:space-between;font-size:11px;margin:3px 0 4px;color:#c7d2e0;white-space:nowrap}
-#orders em{font-style:normal}
-#orders .done .o-pay{visibility:hidden}
+#orders .o-sub{display:flex;justify-content:space-between;font-size:11px;margin:2px 0 3px;color:#c7d2e0;white-space:nowrap}
 #orders .o-pay{color:#ffd24a}
-#orders .o-bar{height:9px;background:#2a313c;border:1.5px solid #0e1014;border-radius:5px;overflow:hidden}
+#orders .o-bar{height:5px;background:#2a313c;border:1.5px solid #0e1014;border-radius:5px;overflow:hidden}
 #orders .o-fill{height:100%;width:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,#f27d1a,#ffd24a);transition:transform .35s cubic-bezier(.2,.9,.3,1.1)}
 #orders .done .o-fill{background:#3fd17a}
 #orders .late .o-fill{background:#6b7686}
-#orders .o-stamp{position:absolute;right:8px;top:62%;font-size:17px;letter-spacing:1.5px;color:#ff6a4a;border:3px solid #ff6a4a;border-radius:6px;padding:0 7px;background:rgba(22,26,33,.9);transform:translateY(-50%) rotate(-9deg);animation:oStamp .38s cubic-bezier(.3,1.5,.5,1)}
-@keyframes oStamp{0%{transform:translateY(-50%) rotate(-24deg) scale(2.6);opacity:0}60%{transform:translateY(-50%) rotate(-7deg) scale(.92);opacity:1}100%{transform:translateY(-50%) rotate(-9deg) scale(1)}}
-#orders .o-all{align-self:flex-end;font-size:11px;color:#c7d2e0;background:rgba(22,26,33,.85);border-radius:6px;padding:2px 9px;transform:skewX(-7deg)}
-#orders .o-all.done{background:#ffd24a;color:#14171c;font-size:13px}
+#orders .o-head.done{background:#ffd24a}
 #day-report{position:fixed;left:50%;top:92px;z-index:21;pointer-events:none;min-width:270px;max-width:88vw;box-sizing:border-box;background:#161a21;border:3px solid #f27d1a;border-radius:12px;padding:9px 18px 11px;color:#f5f2e8;font-weight:900;font-size:14px;line-height:1.55;box-shadow:0 0 0 3px #0e1014,0 14px 34px rgba(0,0,0,.6);transform:translateX(-50%) skewX(-4deg);transition:opacity .4s,transform .4s}
 #day-report.off{opacity:0;transform:translateX(-50%) translateY(-24px) skewX(-4deg)}
 #day-report b{display:block;color:#ffd24a;font-size:16px;letter-spacing:1px}
@@ -54,8 +50,7 @@ const CSS = `
 #orders .o-row{padding:4px 7px 5px;border-width:2px}
 #orders .o-txt{font-size:11px;gap:4px}#orders .o-txt i{font-size:12px}
 #orders .o-sub{font-size:9.5px;margin:2px 0 3px}
-#orders em{display:none}#orders .o-bar{height:6px}#orders .o-stamp{font-size:13px;border-width:2px}
-#orders .o-all{font-size:9.5px}#orders .o-all.done{font-size:11px}
+#orders .o-bar{height:4px}
 #tut{top:auto;bottom:122px;padding:6px 11px 8px}#tut .t-text{font-size:14px}
 #day-report{top:150px;font-size:12px}
 }`;
@@ -93,7 +88,7 @@ function createMarker() {
 
 /**
  * ctx: { scene, camera, state, progress, floorScrap, stat, config, addEarned, save, isDemo, forceTutorial, noTutorial,
- *        tier(), player(), hasPress(), pit, elevator, gate, slotsUsed(), banner, feed, sound, blip, modalOpen(), closeStats() }
+ *        tier(), player(), hasPress(), pit, elevator, gate, slotsUsed(), banner, sound, blip, modalOpen(), closeStats() }
  */
 export function createGoals(ctx) {
   const { state, progress, stat, config } = ctx;
@@ -139,7 +134,7 @@ export function createGoals(ctx) {
     clearShown = -1;
     box.replaceChildren();
     if (!t) return;
-    box.append(el('div', 'o-head', '📋 AUFTRÄGE'));
+    box.append(el('div', 'o-head', `📋 Alle fertig: +${money(t.bonus)}`));
     for (const o of t.orders) {
       const row = el('div', 'o-row' + (o.hard ? ' hard' : ''));
       const txt = el('div', 'o-txt');
@@ -147,7 +142,6 @@ export function createGoals(ctx) {
       const sub = el('div', 'o-sub');
       const cnt = el('span', 'o-cnt');
       const pay = el('span', 'o-pay');
-      if (o.hard) pay.append(el('em', '', 'SCHWER · '));
       pay.append(`+${money(o.reward)}${o.points ? ` +${o.points} Pkt` : ''}`);
       sub.append(cnt, pay);
       const bar = el('div', 'o-bar');
@@ -158,7 +152,6 @@ export function createGoals(ctx) {
       box.append(row);
       rows.push({ o, row, cnt, fill, shown: -1 });
     }
-    box.append(el('div', 'o-all', `Alle erledigt: +${money(t.bonus)}`));
     dirty = true;
     place();
     paint();
@@ -166,9 +159,14 @@ export function createGoals(ctx) {
 
   function place() {   // unter Tag/Event-Karte, egal wie hoch die gerade ist
     const r = document.getElementById('day-wrap')?.getBoundingClientRect();
-    box.style.top = Math.max(innerWidth <= 600 ? 150 : 190, Math.round((r?.bottom || 0) + 12)) + 'px';
+    box.style.top = Math.round((r?.bottom || 100) + 12) + 'px';
   }
   addEventListener('resize', place);
+
+  function fadeOut(node) {   // Erledigtes kurz grün zeigen, dann Platz machen
+    setTimeout(() => node.classList.add('gone'), 3500);
+    setTimeout(() => { node.hidden = true; }, 3900);
+  }
 
   function paint() {
     dirty = false;
@@ -187,17 +185,19 @@ export function createGoals(ctx) {
       else r.cnt.textContent = o.kind === 'money' ? `${money(o.cur)} / ${money(o.n)}` : `${o.cur} / ${o.n}`;
       r.fill.style.transform = `scaleX(${Math.min(1, frac).toFixed(3)})`;
       if (r.shown >= 0 && o.cur > r.shown && o.kind !== 'money') r.row.classList.add('hit');
-      r.shown = o.cur;
       if (o.done && !r.row.classList.contains('done')) {
         r.row.classList.remove('late');
         r.row.classList.add('done');
-        r.row.append(el('div', 'o-stamp', 'ERLEDIGT'));
+        if (r.shown < 0) r.row.hidden = true;           // schon vorher erledigt: gar nicht erst zeigen
+        else fadeOut(r.row);
       }
+      r.shown = o.cur;
     }
-    const all = box.lastElementChild;
-    if (t.bonusPaid && all && !all.classList.contains('done')) {
-      all.classList.add('done');
-      all.textContent = `🎯 VOLLTREFFER +${money(t.bonus)}`;
+    const head = box.firstElementChild;
+    if (t.bonusPaid && head && !head.classList.contains('done')) {
+      head.classList.add('done');
+      head.textContent = `🎯 VOLLTREFFER +${money(t.bonus)}`;
+      fadeOut(head);
     }
   }
 
@@ -215,8 +215,6 @@ export function createGoals(ctx) {
       if (o.points) progress.points += o.points;
       g.done += 1;
       if (quiet) continue;
-      ctx.feed(`📋 +${money(o.reward)} AUFTRAG`, 'event');
-      ctx.banner(`Auftrag erledigt: ${orderText(o, config.scrap)}! +${money(o.reward)}${o.points ? ` und ${o.points} Skillpunkt` : ''}`, 3.2);
       ctx.sound();
     }
     const t = g.today;
@@ -225,7 +223,6 @@ export function createGoals(ctx) {
       g.full += 1;
       pay(t.bonus);
       if (!quiet) {
-        ctx.feed(`🎯 +${money(t.bonus)} VOLLTREFFER`, 'event');
         ctx.banner(`🎯 VOLLTREFFER! +${money(t.bonus)}`, 4);
       }
     }
@@ -462,7 +459,7 @@ export function createGoals(ctx) {
       if (state.phase === 'tree') return;
       pollMoney(false);
       const sec = Math.floor(state.dayClock || 0);
-      if (sec !== clearShown) { clearShown = sec; dirty = true; }
+      if (sec !== clearShown) { clearShown = sec; dirty = true; place(); }
       if (dirty) paint();
     },
     /** Zusatz-Zeilen für das Statistik-Fenster. */
