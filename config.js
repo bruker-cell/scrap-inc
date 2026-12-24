@@ -69,9 +69,10 @@ export const CONFIG = {
   },
   // Werk-Stufe (Prestige)
   prestige: {
-    baseTarget: 15000,     // Ertrag seit letzter Werk-Stufe für die nächste (Tage 4–5)
-    tierScale: 1.8,        // Faktor pro weiterer Werk-Stufe
-    minSkills: 14,         // alternativ ab so vielen verschiedenen Skills
+    baseTarget: 18000,     // Ertrag seit letzter Werk-Stufe für die nächste (Tage 4–5)
+    tierScale: 2.4,        // Faktor pro weiterer Werk-Stufe
+    minSkills: 14,         // alternativ ab so vielen verschiedenen Skills ...
+    minSkillsPerTier: 8,   // ... und so vielen mehr pro weiterer Werk-Stufe
     bonusPerTier: 0.5,     // +50 % Basis-Multiplikator pro Werk-Stufe
     startPointsPerTier: 3, // Start-Skillpunkte nach Prestige pro Stufe
   },
@@ -83,12 +84,44 @@ export const CONFIG = {
     sharpenCost: 400,      // Preis für volles Nachschleifen, mal Verkaufswert-Multiplikator
     warnAt: 0.35,          // ab hier warnt das HUD
   },
-  // Tages-Events (ab Tag 2 aktiv)
+  // Tages-Events: am Tagesende wählt man eins aus drei Angeboten (abriss-logic.js: dayOffers).
+  // pieces/gap/value = Faktoren für Teile, Abstand und Verkaufswert, wrecks = zusätzliche Wracks
   events: {
     gold:   { id: 'gold',   icon: '🌟', name: 'Gold-Lieferung',  desc: '+20 % Shiny-Chance',               color: '#ffd24a' },
     sturm:  { id: 'sturm',  icon: '🌪️', name: 'Sturm-Lieferung', desc: '+50 % Schrottteile pro Lieferung', color: '#3aa0ff' },
     krypto: { id: 'krypto', icon: '₿',  name: 'Krypto-Welle',    desc: '+4 % Lost-Bitcoin-Chance',         color: '#ff9c2a', bonus: 0.04 },
-    fieber: { id: 'fieber', icon: '🔥', name: 'Schredder-Fieber',desc: 'Schredder 30 % schneller',         color: '#ff5a4a' },
+    fieber: { id: 'fieber', icon: '🔥', name: 'Schredder-Fieber',desc: 'Schredder 30 % schneller, Schacht zahlt 15 % mehr', color: '#ff5a4a' },
+    wracktag: { id: 'wracktag', icon: '🔨', name: 'Abriss-Tag', desc: 'Zwei Wracks mehr, dafür 40 % weniger Kleinschrott', color: '#ff8a3a', pieces: 0.6, wrecks: 2 },
+    eil:      { id: 'eil',      icon: '⏱️', name: 'Eilauftrag',  desc: 'Lieferungen doppelt so schnell, dafür 25 % mehr Geld', color: '#5fd16a', gap: 0.5, bonusValue: 0.25 },
+    kunde:    { id: 'kunde',    icon: '🤝', name: 'Großkunde',   desc: 'Eine Sorte zählt doppelt, alles andere 15 % weniger', color: '#b48cff', bonusType: 1, otherValue: 0.85 },
+  },
+  offers: 3,               // so viele Lieferungen stehen am Tagesende zur Wahl
+  // Wracks zum Zerlegen (wrecks.js). hp = Hammerschläge, loot = Teile bei normaler Ladung, day = ab diesem Tag
+  wrecks: {
+    reach: 3.4,            // so nah muss man für den Hammer ran
+    cooldown: 0.5,         // Sekunden pro Schlag
+    hit: 0.14,             // so lange holt der Hammer aus
+    spotRadius: 0.45,      // wie genau man die Schwachstelle treffen muss
+    lootPower: 0.7,        // Beute wächst mit (Teile pro Lieferung / 10) ^ lootPower
+    slots: [{ x: -2.1, z: -8.4, ry: 0.25 }, { x: -1.0, z: -12.2, ry: -0.3 }, { x: -5.0, z: -2.8, ry: 0.9 }],
+    kinds: {
+      washer:  { name: 'Waschmaschine', mesh: 'WreckWasher',  hp: 5,  day: 1, weight: 4, loot: { motor: 2, blech: 5, elektronik: 1 } },
+      vending: { name: 'Automat',       mesh: 'WreckVending', hp: 8,  day: 2, weight: 3, loot: { blech: 8, elektronik: 3 } },
+      car:     { name: 'Schrott-Auto',  mesh: 'WreckCar',     hp: 12, day: 3, weight: 3, loot: { reifen: 4, motor: 3, blech: 6, fass: 3 }, deep: { tier: 3, fass: 'akku' } },
+    },
+  },
+  finds: { chance: 0.6, pity: 2 },   // Fundstück pro Wrack, spätestens bei jedem zweiten
+  // Riesenroboter: letztes großes Ziel fürs Geld, bleibt für immer (titan.js)
+  titan: {
+    bonus: 0.10,           // +10 % Geld pro Bauteil
+    stages: [
+      { name: 'Beine',        price: 2000 },
+      { name: 'Rumpf',        price: 10000 },
+      { name: 'Linker Arm',   price: 50000 },
+      { name: 'Rechter Arm',  price: 250000 },
+      { name: 'Kopf',         price: 1500000 },
+      { name: 'Reaktorherz',  price: 10000000 },
+    ],
   },
 };
 
@@ -105,6 +138,50 @@ export const ACHIEVEMENTS = [
   { id: 'a_fast2',   icon: '⚡', name: 'Blitz-Schicht',      desc: 'Halle in unter 75 s leer geräumt',   stat: 'fastestDay', max: 75 },
   { id: 'a_pay',     icon: '💰', name: 'Großer Zahltag',     desc: '$10.000 an einem Tag verdient',      stat: 'bestDay',    min: 10000 },
   { id: 'a_tier2',   icon: '🏭', name: 'Werk-Ausbau',        desc: 'Werk-Stufe 2 erreicht',              stat: 'tier',       min: 2 },
+  { id: 'a_wreck1',  icon: '🔨', name: 'Abrissbirne',        desc: '10 Wracks zerlegt',                  stat: 'wrecks',     min: 10 },
+  { id: 'a_finds',   icon: '🦆', name: 'Kuriositäten-Regal', desc: 'Alle 12 Fundstücke gefunden',        stat: 'finds',      min: 12 },
+  { id: 'a_titan',   icon: '🤖', name: 'Er lebt!',           desc: 'Riesenroboter fertig gebaut',        stat: 'titan',      min: 6 },
+];
+
+// Fundstücke aus Wracks: kleine Boni, die für immer bleiben. Reihenfolge = Plätze im Regal.
+export const FINDS = [
+  { id: 'dose',      icon: '🥫', name: 'Goldene Dose',       desc: '+4 % Geld',                stat: 'valueMult', mul: 1.04 },
+  { id: 'ente',      icon: '🦆', name: 'Quietscheente',      desc: '+5 % Lauftempo',           stat: 'speed', mul: 1.05 },
+  { id: 'zwerg',     icon: '🧙', name: 'Gartenzwerg',        desc: '+1 Teil pro Lieferung',    stat: 'pieces', add: 1 },
+  { id: 'uhr',       icon: '🕰️', name: 'Kuckucksuhr',        desc: 'Lieferungen 5 % schneller', stat: 'deliveryGap', mul: 0.95 },
+  { id: 'robo',      icon: '🤖', name: 'Blechroboter',       desc: 'Bots 10 % schneller',      stat: 'botSpeed', mul: 1.1 },
+  { id: 'pokal',     icon: '🏆', name: 'Kegel-Pokal',        desc: '+5 % Geld',                stat: 'valueMult', mul: 1.05 },
+  { id: 'grammofon', icon: '📯', name: 'Grammofon',          desc: '+4 % Chance auf doppeltes Geld', stat: 'critChance', add: 0.04 },
+  { id: 'tasse',     icon: '☕', name: 'Chef-Tasse',         desc: 'Schredder 7 % schneller',  stat: 'secondsPerPiece', mul: 0.93 },
+  { id: 'wuerfel',   icon: '🎲', name: 'Glückswürfel',       desc: '+3 % Shiny-Chance',        stat: 'shinyChance', add: 0.03 },
+  { id: 'birne',     icon: '💡', name: 'Ewige Glühbirne',    desc: 'Tages-Boni 10 % stärker',  stat: 'eventBoost', add: 0.1 },
+  { id: 'schieber',  icon: '📏', name: 'Opas Messschieber',  desc: '+2 Plätze im Tank',        stat: 'slots', add: 2 },
+  { id: 'zahnrad',   icon: '⚙️', name: 'Titan-Zahnrad',      desc: '+6 % Geld',                stat: 'valueMult', mul: 1.06 },
+];
+
+// Extra-Fähigkeit, sobald ein Skill voll ausgebaut ist (abfragen mit mastered(id) aus progress.js)
+export const MASTERY = {
+  b1:  'Ein Klick packt alles im Umkreis von 1,4 m',
+  b2:  'Mit Umschalt sprinten (+45 % Tempo)',
+  b3:  'Hammer schlägt doppelt so hart zu',
+  b8:  'Sauger schießt 3 Teile auf einmal',
+  r1:  'Jedes 10. Teil zahlt dreifach',
+  r3:  'Messer werden nur halb so schnell stumpf',
+  g2:  'Jeden Tag ein zweites Wrack',
+  g6:  'Wracks spucken 50 % mehr Schrott aus',
+  y1:  'Eine Lieferung mehr zur Auswahl',
+  y2:  'Glanz steckt an: das nächste Teil glänzt auch',
+  y3:  'Kombo fällt nur Stufe für Stufe ab',
+};
+
+// Patente: bei jedem Werk-Ausbau eins von drei aussuchen, bleibt für immer.
+export const PATENTS = [
+  { id: 'vac',    icon: '🔫', name: 'Sauger ab Werk',    desc: 'Du startest mit der Sauger-Kanone.',            level: 'b7' },
+  { id: 'bot',    icon: '🤖', name: 'Bot ab Werk',       desc: 'Ein Sammel-Bot ist von Anfang an dabei.',       level: 'g8' },
+  { id: 'kasse',  icon: '💼', name: 'Startkapital',      desc: 'Jedes neue Werk beginnt mit $1.500 und 3 Extrapunkten.', money: 1500, points: 3 },
+  { id: 'hammer', icon: '🔨', name: 'Abrisshammer',      desc: 'Dein Hammer schlägt doppelt so hart zu.' },
+  { id: 'messer', icon: '🛡️', name: 'Keramik-Messer',    desc: 'Messer werden nie stumpfer als 60 %.' },
+  { id: 'nase',   icon: '👃', name: 'Goldnase',          desc: 'In jedem Wrack steckt ein Fundstück oder ein Bitcoin.' },
 ];
 
 export const TREE_SIZE = { width: 2600, height: 1800 };

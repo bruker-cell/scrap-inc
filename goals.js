@@ -24,8 +24,8 @@ const CSS = `
 #orders .done .o-fill{background:#3fd17a}
 #orders .late .o-fill{background:#6b7686}
 #orders .o-head.done{background:#ffd24a}
-#day-report{position:fixed;left:50%;top:92px;z-index:21;pointer-events:none;min-width:270px;max-width:88vw;box-sizing:border-box;background:#161a21;border:3px solid #f27d1a;border-radius:12px;padding:9px 18px 11px;color:#f5f2e8;font-weight:900;font-size:14px;line-height:1.55;box-shadow:0 0 0 3px #0e1014,0 14px 34px rgba(0,0,0,.6);transform:translateX(-50%) skewX(-4deg);transition:opacity .4s,transform .4s}
-#day-report.off{opacity:0;transform:translateX(-50%) translateY(-24px) skewX(-4deg)}
+#day-report{position:fixed;right:max(22px,calc(50vw - 556px));top:92px;z-index:21;pointer-events:none;min-width:270px;max-width:88vw;box-sizing:border-box;background:#161a21;border:3px solid #f27d1a;border-radius:12px;padding:9px 18px 11px;color:#f5f2e8;font-weight:900;font-size:14px;line-height:1.55;box-shadow:0 0 0 3px #0e1014,0 14px 34px rgba(0,0,0,.6);transform:skewX(-4deg);transition:opacity .4s,transform .4s}
+#day-report.off{opacity:0;transform:translateY(-24px) skewX(-4deg)}
 #day-report b{display:block;color:#ffd24a;font-size:16px;letter-spacing:1px}
 #day-report div{display:flex;justify-content:space-between;gap:20px}
 #day-report .no{color:#8d99a8}
@@ -108,10 +108,12 @@ export function createGoals(ctx) {
   document.body.append(report);
 
   function dayContext() {
+    const fx = ctx.dayFx();   // gewählte Lieferung (abriss-logic.js)
+    const scrap = Object.fromEntries(Object.entries(config.scrap).map(([k, d]) => [k, { ...d, value: d.value * fx.value(k) }]));
     return {
-      day: state.day, tier: ctx.tier(), scrap: config.scrap, wear: config.wear, blade: progress.blade,
+      day: state.day, tier: ctx.tier(), scrap, wear: config.wear, blade: progress.blade,
       firstDelivery: config.day.firstDeliverySec, announce: config.day.announceSec, hasPress: ctx.hasPress(),
-      pieces: stat('pieces'), deliveries: stat('deliveries'), deliveryGap: stat('deliveryGap'), valueMult: stat('valueMult'),
+      pieces: stat('pieces') * fx.pieces, deliveries: stat('deliveries'), deliveryGap: stat('deliveryGap') * fx.gap, valueMult: stat('valueMult'),
       slots: stat('slots'), speed: stat('speed'), shinyChance: stat('shinyChance'), bitcoinChance: stat('bitcoinChance'),
       comboBonus: stat('comboBonus'), eventBoost: stat('eventBoost'), vacuumPower: stat('vacuumPower'), magnetRadius: stat('magnetRadius'),
     };

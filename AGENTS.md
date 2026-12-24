@@ -3,7 +3,7 @@
 Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scrap-inc/` (GitHub Pages, Branch `main`).
 
 ## 1. Projekt-Überblick (Three.js r187, ES-Module, 100 % offline, kein Build-Schritt)
-- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=21`)
+- `index.html`: Einstieg, HUD, Audio-/Save-Leiste, Save-Modal, Skilltree-Container, Erfolge-Fenster `#stats-modal`, Cache-Buster (`main.js?v=22`)
 - `main.js`: Spiellogik, Steuerung, Maschinen/Kran/Bots/Abgabe-Schacht, `InstancedMesh`-Schrott, Postprocessing (`UnrealBloomPass`), Audio, Loop
 - `visuals.js`: 3D-Halle, PBR-Texturen, `applyStylizedRim`, `tuneBloomPass`, `tuneVacuumRingMaterial`, `mergeStaticGroupByMaterial`, `createFactoryAmbience`
 - `life.js`: Lebendige Halle (Arbeiter-Roboter, Schrottplatz + Laster + Kräne draußen, Decken-Förderer, Lüfter, Schrottberge, Sonnenstrahlen); `life.update()` pro Frame, `life.payout()` bei Geld, `life.blocks()` für Kollision
@@ -12,9 +12,12 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - `goals.js` + `goals-logic.js`: Tutorial und Tagesaufträge. Jeder neue Verarbeitungsweg braucht `goals.event('scrap', { item, via })`. Stellschrauben: `GOAL_TUNING`
 - `cutting.js` + `cutting-ui.js`: Drehzahl/Vorschub pro Material in je 5 groben Stufen, Pult mit Taste F. Bewusst simpel (Pauls Wunsch: keine Formel, keine genauen Werte). Schlechteste Einstellung = Faktor 1,0 (keine Strafe, Pauls Vorgabe). Stellschraube: `CUT.bonus`
 - `areas.js` + `scrap.js`: neue Schrottarten und Anbauten hinter der Südwand (Kabelhalle Stufe 2, Akku-Labor 3, Titan-Schmiede 4). Modelle aus `tools/blender/build_variety_pack.py`, Werte in `CONFIG.scrap` (`tier`, `label`, `cut`) und `CONFIG.areas`
+- `abriss-logic.js`: reine Regeln (Angebote, Beute, Fundstücke, Tages-Faktoren `dayFx`), getestet in `tools/tests/abriss.test.mjs`. Neue Tages-Events nur als Eintrag in `CONFIG.events`
+- `wrecks.js` (Hammer, Schwachstelle), `finds.js` (Regal), `titan.js` (Riesenroboter + Kamerafahrt, `state.phase = 'finale'`), `choice.js` (Karten-Auswahl, Tasten 1 bis 4), `quality.js` (Grafik Auto/Schön/Schnell, Wackeln; localStorage `schrottwerk_gfx_v1`)
+- Extra-Fähigkeiten voll ausgebauter Skills: Text in `MASTERY`, Abfrage mit `mastered(id)`. Patente: `hasPatent(id)`
 - Tests: `for t in tools/tests/*.mjs; do node $t; done`
-- `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (11 Erfolge)
-- `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
+- `config.js`: Konstanten, Balance-Werte (Tage 1–5 + Prestige), 76 Skilltree-Knoten, `ACHIEVEMENTS` (14 Erfolge), `FINDS`, `MASTERY`, `PATENTS`
+- `progress.js`: Speicherstand (`localStorage`, v3 mit v1/v2-Migration, optionale Felder `tierEarned`, `stats`, `ach`, `finds`, `dry`, `patents`, `titan`, `pick`; Bereinigung in `cleanExtras`), `addEarned`, `recordScrap`/`recordDay`/`checkAchievements`, `exportSaveString`/`importSaveString`, `loadAudioPrefs`/`saveAudioPrefs`, `getNextMilestone`
 - `tree.js`: 76-Knoten-Skilltree-UI mit Auto-Fit zwischen oberem/unterem HUD, Zoom/Pan, Prestige-Button
 - `favicon.svg`: Industrielles Zahnrad/Blitz-Favicon
 - `vendor/`: Lokale Three.js r187 + `GLTFLoader.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js`, `postprocessing/` (kein CDN!)
@@ -47,6 +50,8 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - **Lebendige Halle (`tools/blender/build_life_pack.py`, einzeln baubar mit `-- worker yard hall heap`):**
   - `worker_bot.glb` (1 Skelett, Aktionen `Idle`, `Walk`, `Wave`, `Cheer`, `Work`), `yard.glb` (`YardStatic`, `YardSky`, `YardCraneJib`, `TruckBody`, `TruckBed`), `hall_dress.glb` (`HallDress`, `HallGlow`, `FanRotor`, `CarrierA`, `CarrierB`), `scrap_heap.glb` (`ScrapHeap`). Namen NICHT umbenennen.
   - Alle Farben als Vertex-Farben, 1 Draw Call pro Mesh. Kulissen dürfen größer sein als Hero-Modelle (`yard.glb` ca. 1 MB). Fenstermaße `WIN` müssen zu `WINDOWS` in `life.js` passen.
+- **Abriss-Paket (`tools/blender/build_abriss_pack.py`, einzeln baubar mit `-- wreck finds titan`):**
+  - `wreck_pack.glb` (`WreckWasher`, `WreckVending`, `WreckCar`, je mit kaputter Fassung `…B`, dazu `Hammer`), `finds_pack.glb` (`FindShelf`, `Find_<id>` passend zu `FINDS`), `titan.glb` (`TitanFrame`, `TitanLegs`, `TitanBody`, `TitanHead`, `TitanArmL`, `TitanArmR`, `TitanGlow`). Namen NICHT umbenennen.
 - **Schrott-Paket (`tools/blender/build_scrap_pack.py`):**
   - Exportiert `assets/models/scrap_pack.glb` (`< 120 KB`) mit exakt **4 einzelnen Root-Meshes** (zentriert auf `(0,0,0)`, Scale `(1,1,1)`, je `<= 450` Tris) für `InstancedMesh`:
     - `ScrapCan`, `ScrapMotor`, `ScrapBoard`, `ScrapBitcoin`
@@ -56,7 +61,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 - **Sauberkeit:** Immer `.blend1`-Backups vor dem Commit löschen (`rm -f assets/models/*.blend1`).
 
 ## 4. Performance-, Rendering- & Code-Regeln
-- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **135**).
+- **Draw Calls niedrig halten:** Ziel `renderer.info.render.calls < 150` im Szenen-Pass (`?demo=1`, aktuell **138**, mit 3 Wracks und fertigem Roboter 144).
   - Statische Gruppen in `main.js` mit `mergeStaticGroupByMaterial(group)` aus `visuals.js` zusammenfassen; animierte Meshes vorher mit `userData.dynamic = true` markieren.
   - Wiederholte Props und alle Schrottteile per `InstancedMesh` zeichnen.
   - Immer prozeduralen Fallback behalten, falls ein `.glb` nicht lädt.
@@ -70,7 +75,7 @@ Sprache: kurzes, einfaches Deutsch. Live-URL: `https://bruker-cell.github.io/scr
 ## 5. Vibecoding-, Test- & Git-Regeln
 - **Fehlerliste zuerst:** Falls vorhanden, `../obsidian-second-brain/KI-Programmierung Fehlerliste.md` vor jeder Änderung lesen und keinen dort dokumentierten Fehler wiederholen.
 - **Starten und Anschauen:** Eine Syntaxprüfung reicht nicht! Vor jeder Fertigmeldung:
-  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js && node --check life.js` (genauso `look feel sfx goals goals-logic cutting cutting-ui areas scrap`), dazu die Tests in `tools/tests/`
+  1. `node --check main.js && node --check visuals.js && node --check config.js && node --check progress.js && node --check tree.js && node --check life.js` (genauso `look feel sfx goals goals-logic cutting cutting-ui areas scrap wrecks finds titan choice quality abriss-logic`), dazu die Tests in `tools/tests/`
   2. Lokalen Server starten (`python3 -m http.server`) und im echten Browser (z. B. Playwright Chromium) bei **`1280×720`** und **`390×844`** auf `/`, `/?demo=1`, `/?tree=1`, `/?demo=1&tier=2` testen.
   3. Prüfen: **0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler**, `renderer.info.render.calls < 150`, Screenshots visuell ansehen.
 - **Git-Workflow:** Kurze deutsche Commit-Nachrichten direkt auf `main` pushen (bei HTTP/2-Push-Fehler: `git -c http.version=HTTP/1.1 push origin main`).

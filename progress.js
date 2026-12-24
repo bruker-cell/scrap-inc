@@ -1,5 +1,5 @@
 // Fortschritt: Geld, Tag, Skillpunkte, gekaufte Skill-Stufen. Speichern im Browser (localStorage).
-import { CONFIG, SKILLS, ACHIEVEMENTS } from './config.js';
+import { CONFIG, SKILLS, ACHIEVEMENTS, FINDS, PATENTS } from './config.js';
 import { cleanGoals } from './goals-logic.js';
 import { cleanCut } from './cutting.js';
 
@@ -21,11 +21,16 @@ export const progress = {
   blade: 1,               // Schärfe der Schneidwerkzeuge (1 = scharf, 0 = stumpf)
   goals: cleanGoals(null), // Tagesaufträge, Zähler, Tutorial erledigt
   cut: {},                // Schnittwerte pro Material: { blech: [n, f] } (bleibt bei Werk-Stufe)
+  finds: [],              // gefundene Fundstücke (IDs, bleiben für immer)
+  dry: 0,                 // Wracks ohne Fund in Folge
+  patents: [],            // gewählte Patente (IDs, bleiben für immer)
+  titan: 0,               // fertige Bauteile des Riesenroboters (0 bis 6, bleiben für immer)
+  pick: null,             // gewählte Lieferung: { day, tier, id, type }
 };
 
 function emptyStats() {
   // fastestDay = Sekunden bis die Halle nach der letzten Lieferung leer war (0 = noch keine Zeit)
-  return { scrap: 0, bitcoins: 0, days: 0, bestDay: 0, fastestDay: 0 };
+  return { scrap: 0, bitcoins: 0, days: 0, bestDay: 0, fastestDay: 0, wrecks: 0 };
 }
 
 function cleanStats(raw) {
@@ -41,6 +46,27 @@ function cleanStats(raw) {
 function cleanAch(raw) {
   if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter((id) => typeof id === 'string' && ACHIEVEMENTS.some((a) => a.id === id)))];
+}
+
+const cleanIds = (raw, list) => (Array.isArray(raw) ? list.map((x) => x.id).filter((id) => raw.includes(id)) : []);
+const cleanInt = (raw, max) => Math.max(0, Math.min(max, Math.floor(Number(raw) || 0)));
+
+function cleanPick(raw) {
+  if (!raw || typeof raw !== 'object' || !Object.hasOwn(CONFIG.events, String(raw.id))) return null;
+  const out = { day: Math.max(1, cleanInt(raw.day, 1e9)), tier: Math.max(1, cleanInt(raw.tier, 1e6)), id: raw.id };
+  if (typeof raw.type === 'string' && Object.hasOwn(CONFIG.scrap, raw.type)) out.type = raw.type;
+  return out;
+}
+
+/** Optionale Felder ab dem Abriss-Update. Fehlen sie (alte Speicherstände), gelten Startwerte. */
+function cleanExtras(d) {
+  return {
+    finds: cleanIds(d.finds, FINDS),
+    dry: cleanInt(d.dry, 99),
+    patents: cleanIds(d.patents, PATENTS),
+    titan: cleanInt(d.titan, CONFIG.titan.stages.length),
+    pick: cleanPick(d.pick),
+  };
 }
 
 function cleanBlade(raw) {
@@ -67,6 +93,7 @@ function buildSnapshot() {
     blade: cleanBlade(progress.blade),
     goals: cleanGoals(progress.goals),
     cut: cleanCut(progress.cut, Object.keys(CONFIG.scrap)),
+    ...cleanExtras(progress),
   };
 }
 
@@ -124,7 +151,7 @@ function validateAndMigrate(d) {
 
   return {
     ok: true,
-    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals), cut: cleanCut(d.cut, Object.keys(CONFIG.scrap)) },
+    state: { v: 3, money, day, points, tier, totalEarned, tierEarned, levels, stats: cleanStats(d.stats), ach: cleanAch(d.ach), blade: cleanBlade(d.blade ?? 1), goals: cleanGoals(d.goals), cut: cleanCut(d.cut, Object.keys(CONFIG.scrap)), ...cleanExtras(d) },
   };
 }
 
@@ -140,6 +167,7 @@ function applyState(state) {
   progress.blade = cleanBlade(state.blade ?? 1);
   progress.goals = cleanGoals(state.goals);
   progress.cut = cleanCut(state.cut, Object.keys(CONFIG.scrap));
+  Object.assign(progress, cleanExtras(state));
   progress.levels = { ...state.levels, k0: 1 };
   syncOwned();
 }
@@ -276,6 +304,11 @@ function rawStat(name) {
     if (s.effect.add) add += s.effect.add * lvl;
     if (s.effect.mul) mul *= Math.pow(s.effect.mul, lvl);
   }
+  for (const f of FINDS) {
+    if (f.stat !== name || !progress.finds.includes(f.id)) continue;
+    if (f.add) add += f.add;
+    if (f.mul) mul *= f.mul;
+  }
   const baseVal = base()[name];
   const val = ((Number.isFinite(baseVal) ? baseVal : 0) + add) * mul;
   return Number.isFinite(val) ? val : 0;
@@ -287,6 +320,56 @@ export function levelOf(id) {
 
 export function maxLevelOf(s) {
   return s.max || 1;
+}
+
+/** Skill voll ausgebaut? Dann gilt seine Extra-Fähigkeit (MASTERY in config.js). */
+export function mastered(id) {
+  const s = SKILLS.find((k) => k.id === id);
+  return Boolean(s) && levelOf(id) >= maxLevelOf(s);
+}
+
+export function hasPatent(id) {
+  return progress.patents.includes(id);
+}
+
+/** So viele Patente darf man noch wählen (eins pro Werk-Ausbau). */
+export function patentsOpen() {
+  return Math.max(0, Math.min(PATENTS.length, (progress.tier || 1) - 1) - progress.patents.length);
+}
+
+function applyPatent(p) {
+  if (p.level) progress.levels[p.level] = Math.max(1, levelOf(p.level));
+  progress.money += p.money || 0;
+  progress.points += p.points || 0;
+}
+
+/** Patent wählen: gilt sofort und nach jedem weiteren Werk-Ausbau. */
+export function choosePatent(id) {
+  const p = PATENTS.find((x) => x.id === id);
+  if (!p || hasPatent(id) || patentsOpen() < 1) return false;
+  progress.patents.push(id);
+  applyPatent(p);
+  syncOwned();
+  save();
+  return true;
+}
+
+/** Nächstes Bauteil des Riesenroboters oder null, wenn er fertig ist. */
+export function titanNext() {
+  return CONFIG.titan.stages[progress.titan] || null;
+}
+
+export function titanMult() {
+  return 1 + CONFIG.titan.bonus * progress.titan;
+}
+
+export function buyTitan() {
+  const next = titanNext();
+  if (!next || progress.money < next.price) return false;
+  progress.money -= next.price;
+  progress.titan += 1;
+  save();
+  return true;
 }
 
 export function costOf(s) {
@@ -355,8 +438,7 @@ export function boughtSkillCount() {
 }
 
 export function canPrestige() {
-  const minSkills = Number.isFinite(CONFIG.prestige?.minSkills) ? CONFIG.prestige.minSkills : 14;
-  return (progress.tierEarned || 0) >= prestigeTarget() || boughtSkillCount() >= minSkills;
+  return (progress.tierEarned || 0) >= prestigeTarget() || boughtSkillCount() >= minSkillsForPrestige();
 }
 
 export function doPrestige() {
@@ -369,6 +451,8 @@ export function doPrestige() {
   progress.blade = 1;
   progress.goals.today = null;   // neue Werk-Stufe: neue Aufträge, Zähler bleiben
   progress.points = (progress.tier - 1) * startPts;
+  progress.pick = null;
+  for (const p of PATENTS) if (hasPatent(p.id)) applyPatent(p);
   syncOwned();
   save();
   return progress.tier;
@@ -429,6 +513,18 @@ export function getNextMilestone(prog = progress) {
     };
   }
 
+  const stage = CONFIG.titan.stages[p?.titan || 0];
+  if (stage) {
+    return {
+      id: 'titan',
+      name: `Riesenroboter: ${stage.name}`,
+      icon: '🤖',
+      cost: stage.price,
+      remaining: Math.max(0, stage.price - cash),
+      pct: Math.min(100, Math.round((cash / stage.price) * 100)),
+      unit: '$',
+    };
+  }
   return null;
 }
 
@@ -450,6 +546,8 @@ export function recordDay(earned, clearSec) {
 
 function achValue(a) {
   if (a.stat === 'tier') return progress.tier || 1;
+  if (a.stat === 'finds') return progress.finds.length;
+  if (a.stat === 'titan') return progress.titan;
   return Number(progress.stats?.[a.stat]) || 0;
 }
 
@@ -481,13 +579,14 @@ export function addEarned(amount) {
 }
 
 export function minSkillsForPrestige() {
-  return Number.isFinite(CONFIG.prestige?.minSkills) ? CONFIG.prestige.minSkills : 14;
+  const { minSkills = 14, minSkillsPerTier = 0 } = CONFIG.prestige || {};
+  return Math.min(SKILLS.length - 1, minSkills + minSkillsPerTier * ((progress.tier || 1) - 1));
 }
 
 /** Aktueller Wert einer Eigenschaft = Grundwert plus alle gekauften Skill-Stufen (inkl. Prestige). */
 export function stat(name) {
   const val = rawStat(name);
-  return name === 'valueMult' ? val * prestigeMult() : val;
+  return name === 'valueMult' ? val * prestigeMult() * titanMult() : val;
 }
 
 export function canBuy(id) {

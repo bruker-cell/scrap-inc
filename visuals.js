@@ -1192,7 +1192,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     g.fillText('SCHREDDER!', w / 2, 430);
   });
   // 4. Links-Süd (Westwand): Knalliges Sicherheits-Poster ("SAUGER NICHT INS GESICHT!")
-  addPoster(-ROOM.x + 0.04, 4.6, 7.6, Math.PI / 2, (g, w, h) => {
+  addPoster(-ROOM.x + 0.04, 5.35, 7.6, Math.PI / 2, (g, w, h) => {
     const bg = g.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, '#ff4d2e'); bg.addColorStop(0.6, '#c42416'); bg.addColorStop(1, '#1a1d24');
     g.fillStyle = bg; g.fillRect(0, 0, w, h);

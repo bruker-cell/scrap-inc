@@ -1,6 +1,6 @@
 # SESSION-STATE – SCHROTTWERK (`scrap-inc`)
 
-**Stand:** 2026-12-22 | **Letzte Code-Commits:** `b7a9a6a` (Balance), `ba36397` (Erfolge) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
+**Stand:** 2026-12-24 | **Letzte Code-Commits:** `b7a9a6a` (Balance), `ba36397` (Erfolge) | **Live-URL:** `https://bruker-cell.github.io/scrap-inc/`
 **Test-URLs:** `/` (Start), `/?demo=1` (alle Maschinen + Schrott), `/?tree=1` (Skilltree), `/?demo=1&tier=2` (Prestige-Theme)
 
 ---
@@ -17,7 +17,7 @@
   - Skilltree (`tree.js`) zentriert sauber mit `+20 px` Abstand oben und `+16 px` unten (`1280×720`).
   - HUD-Toolbar (`#hud-tools`): Mute-Button (`M`), Lautstärke-Regler, dezenter Web-Audio-Fabrik-Hintergrundton (`createFactoryAmbience`) + gespeicherte Audio-Prefs (`schrottwerk_audio_v1`).
   - Inline-Save-Modal (`#save-modal`): Export/Kopieren & v1/v2/v3-Import ohne `alert`/`confirm`.
-  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=21`.
+  - `favicon.svg` eingebunden, Cache-Buster aktuell `main.js?v=22`.
 - **Erfolge & Statistik (2026-12-20):** 🏆-Knopf in `#hud-tools` öffnet `#stats-modal` (Inline, Esc/✕/Klick daneben schließt). 11 Erfolge als Daten in `config.js` (`ACHIEVEMENTS`). Statistik in `progress.stats` (`scrap`, `bitcoins`, `days`, `bestDay`, `fastestDay`) + `progress.ach`, beides als optionale Felder im v3-Save (alte Saves ohne Felder laden mit Nullwerten). Teile zählen beim Fertig-Verarbeiten (Schredder, Presse, `settlePending`). „Schnellster Tag“ = `state.clearSec`: Sekunden bis die Halle nach der letzten Lieferung leer ist (Boden, Flugteile, Tank).
 - **Balance-Pass (2026-12-20, per Simulation, ohne Spieltest):**
   - Bonuspunkte pro Tag = `(Tagesgeld / 125) ^ 0.6` (`tree.pointExponent`, vorher linear). Grund: linear war der ganze Baum (938 Pkt) bei optimalem Spiel ab Tag 4 gekauft (Tag 4: +3.322 Pkt).
@@ -46,12 +46,23 @@
 
 - **Ruhigerer Bildschirm (2026-12-23, Pauls Wunsch „zu viel gleichzeitig“):** Schilder-Stapel unter der Geld-Karte entfernt, höchstens 3 Geldzahlen (kleiner, zählen zusammen), keine doppelten Meldungen (Auftrag, Erfolg, Messer, Crit, Event-Bonus). Erledigte Aufträge blenden nach 4 s aus, Event-Erklärung nach 12 s, Ton/Save-Leiste nur ohne Mausfang (Esc). Leuchten ca. 20 bis 25 % schwächer: `tuneBloomPass`, `HALO_DIM`, `ledIntensity` in `visuals.js`, Funken und Sog in `feel.js`.
 
+- **Abriss-Update (2026-12-24, Pauls Auftrag „ausführlich recherchieren und alles umsetzen“, Quellen in `docs/recherche.md`):**
+  - Wracks (Waschmaschine, Automat, Auto) kommen mit der zweiten Lieferung. Hammer erscheint beim Ansehen, Treffer auf den Ring zählen doppelt. Beute und Härte in `CONFIG.wrecks`.
+  - 12 Fundstücke mit kleinen Dauer-Boni, Regal an der Westwand, Übersicht im 🏆-Fenster.
+  - Am Tagesende eine von 3 Lieferungen wählen (neu: Abriss-Tag, Eilauftrag, Großkunde). Gleicher Tag = gleiche Angebote, Neuladen ändert nichts.
+  - 11 Skills mit Extra-Fähigkeit auf voller Stufe, Patent-Wahl bei jedem Werk-Ausbau (alte Spielstände dürfen nachholen).
+  - Riesenroboter: 6 Bauteile, je +10 % Geld für immer, sichtbar durchs rechte Fenster.
+  - Skilltree zeigt nur gekaufte Skills, deren Nachbarn und Fragezeichen dahinter; `⌖` zeigt alles.
+  - Taste R ruft die nächste Lieferung sofort. Grafik passt sich an, Kamera-Wackeln abschaltbar.
+  - Balance (Test-Spieler: 3 Läufe mit 15 Tagen, dann Roboter-Preise erhöht und 2 Läufe mit 20 Tagen): `prestige.baseTarget` 15000 → 18000, `tierScale` 1,8 → 2,4, `minSkills` wächst um 8 pro Stufe. Werk-Ausbau an Tag 4, danach alle 2 bis 4 Tage.
+  - Nicht geprüft: echter Spieltest, Klang nach Gehör, Bildrate auf Pauls Laptop, Preis des letzten Roboter-Teils (im Testlauf nach 20 Tagen noch offen).
+
 ---
 
 ## 2. Letzte verifizierte Messwerte (`?demo=1`, `1280×720`)
 - **Konsole / Netzwerk:** 0 JS-Fehler, 0 WebGL-Fehler, 0 HTTP-404-Fehler (inkl. aller neuen GLBs).
 - **Performance (`renderer.info.render`):**
-  - Szenen-Pass (ohne Shadow-Update): **135 Draw Calls** am Startpunkt, Südost-Ecke 139, Stufe 4 Startpunkt 138, Anbauten 43 bis 50; ca. 144.000 Dreiecke
+  - Szenen-Pass (ohne Shadow-Update): **138 Draw Calls** am Startpunkt (24.12.), mit 3 Wracks und fertigem Roboter 144. Älter (22.12.): Südost-Ecke 139, Stufe 4 Startpunkt 138, Anbauten 43 bis 50; ca. 144.000 Dreiecke
   - Inkl. Shadow-Pass und Bloom: **200 bis 206 Draw Calls**
   - Mobil (`390×844`): **0 Fehler**, Schacht + Display sauber im Bild
 
