@@ -1,6 +1,7 @@
 // Skilltree-Oberfläche (HTML) im Blueprint-Stil mit Pan, Zoom, Stufen-Knoten und Meilenstein-Rauten.
-import { SKILLS, BRANCHES, TREE_SIZE } from './config.js';
-import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, isMoneyNode, priceOf, tierLocked, sharpenCost, sharpen, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige, minSkillsForPrestige } from './progress.js';
+import { SKILLS, BRANCHES, TREE_SIZE, MASTERY, CONFIG } from './config.js';
+import { choiceOpen } from './choice.js';
+import { progress, levelOf, maxLevelOf, costOf, isUnlocked, canBuy, buy, isMoneyNode, priceOf, tierLocked, sharpenCost, sharpen, prestigeMult, prestigeTarget, boughtSkillCount, canPrestige, doPrestige, minSkillsForPrestige, mastered, titanNext } from './progress.js';
 
 const css = `
 #tree{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.75);z-index:20;font-family:"Trebuchet MS",Arial,sans-serif;color:#fff;user-select:none}
@@ -24,6 +25,16 @@ const css = `
 #tree .node.maxed{opacity:1;background:var(--c);box-shadow:0 0 22px var(--c),0 4px 0 rgba(0,0,0,.6)}
 #tree .node.maxed .lvl{background:#ffd24a;color:#1b1b1b;border-color:#1b1b1b}
 #tree .node.tierlock{opacity:.22;filter:grayscale(.85)}
+#tree .node.hint{opacity:.3;pointer-events:none;transform:scale(.62);border-style:dashed;box-shadow:none}
+#tree .node.diamond.hint{transform:rotate(45deg) scale(.62)}
+#tree .node.hint .lvl{display:none!important}
+#tree .node.away{display:none}
+#tree .node.star::after{content:'⭐';position:absolute;left:-10px;top:-12px;font-size:18px}
+#tree .node.diamond.star::after{transform:rotate(-45deg);left:22px;top:-24px}
+#tree .star-tx{color:#ffe9a0}
+#tree .titanbtn{background:#1a221d;color:#fff;border:2px solid #b48cff;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #10141a}
+#tree .titanbtn.ready{background:#b48cff;color:#1b1328}
+#tree .titanbtn[hidden]{display:none}
 #tree .node.tierlock .lvl{display:block!important;background:#2a2a2a;border-color:#888}
 #tree .sharpbtn{background:#1a221d;color:#fff;border:2px solid #f08a24;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;transform:skewX(-7deg);box-shadow:0 4px 0 #10141a}
 #tree .sharpbtn.poor{opacity:.5;cursor:default}
@@ -60,7 +71,7 @@ const css = `
   #tree .bottombar{flex-direction:column;align-items:stretch;gap:8px}
   #tree .info{font-size:13px;padding:8px 10px;max-width:none}
   #tree .actions{justify-content:flex-end}
-  #tree .buybtn,#tree .nextbtn,#tree .prestigebtn,#tree .sharpbtn{padding:9px 11px;font-size:13px}
+  #tree .buybtn,#tree .nextbtn,#tree .prestigebtn,#tree .sharpbtn,#tree .titanbtn{padding:9px 11px;font-size:13px}
 }
 `;
 
@@ -77,7 +88,7 @@ root.innerHTML = `
       <div class="titlecard">SKILL TREE</div>
       <div class="zoombar">
         <button class="zbtn" data-z="-" title="Rauszoomen">−</button>
-        <button class="zbtn" data-z="0" title="Zentrieren">⌖</button>
+        <button class="zbtn" data-z="0" title="Ganzer Baum">⌖</button>
         <button class="zbtn" data-z="+" title="Reinzoomen">+</button>
       </div>
     </div>
@@ -92,6 +103,7 @@ root.innerHTML = `
       <div class="actions">
         <button class="buybtn">KAUFEN</button>
         <button class="sharpbtn" hidden></button>
+        <button class="titanbtn"></button>
         <button class="prestigebtn">WERK AUSBAUEN (PRESTIGE)</button>
         <button class="nextbtn">NÄCHSTER TAG (Leertaste)</button>
       </div>
@@ -126,6 +138,23 @@ sharpbtn.addEventListener('click', (e) => {
   else info.innerHTML = `<b>🔧 Messer schleifen</b><br>Stumpfe Messer und Walzen bringen weniger Geld pro Teil und schreddern langsamer.<br><span style="color:#ffd24a">Noch ${money(sharpenCost() - progress.money)} nötig</span>`;
 });
 
+const titanbtn = root.querySelector('.titanbtn');
+function updateTitanButton() {
+  const next = titanNext();
+  titanbtn.hidden = !next;
+  if (!next) return;
+  titanbtn.textContent = `🤖 ROBOTER ${progress.titan}/${CONFIG.titan.stages.length} (${money(next.price)})`;
+  titanbtn.classList.toggle('ready', progress.money >= next.price);
+}
+titanbtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const next = titanNext();
+  if (!next) return;
+  if (progress.money >= next.price) { onTitan(); return; }
+  info.innerHTML = `<b>🤖 Riesenroboter: ${next.name}</b><br>Steht draußen auf dem Hof, rechts durchs Fenster zu sehen. Jedes Bauteil bringt für immer +10 % Geld, auch nach dem Werk-Ausbau.<br><span style="color:#ffd24a">Noch ${money(next.price - progress.money)} nötig</span>`;
+});
+
+let onTitan = () => {};
 let onNext = () => {};
 let onBought = () => {};
 let onPrestige = () => {};
@@ -214,6 +243,28 @@ function applyTransform() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
 }
 
+/** 'on' = gekauft oder direkt daneben, 'hint' = als Fragezeichen angedeutet, 'away' = noch versteckt. */
+const seen = {};
+function computeSeen() {
+  for (const s of SKILLS) seen[s.id] = levelOf(s.id) > 0 || s.req.some((r) => levelOf(r) > 0) ? 'on' : 'away';
+  for (const s of SKILLS) if (seen[s.id] === 'away' && s.req.some((r) => seen[r] === 'on')) seen[s.id] = 'hint';
+}
+
+/** Auf den Teil zoomen, der gerade spielt: gekaufte Skills und ihre Nachbarn. */
+function focusView() {
+  const vis = SKILLS.filter((s) => seen[s.id] !== 'away');
+  const near = vis.filter((s) => levelOf(s.id) < maxLevelOf(s) && seen[s.id] === 'on' && !tierLocked(s));
+  const box = (l) => ({ x0: Math.min(...l.map((s) => s.x)) - 60, x1: Math.max(...l.map((s) => s.x)) + 60, y0: Math.min(...l.map((s) => s.y)) - 60, y1: Math.max(...l.map((s) => s.y)) + 60 });
+  const { w, safeTop, safeW, safeH } = getSafeFrame();
+  const b = box(vis);
+  const fit = Math.min(safeW / (b.x1 - b.x0), safeH / (b.y1 - b.y0));
+  view.scale = Math.max(0.42, Math.min(0.95, fit));
+  const c = fit < 0.42 && near.length ? box(near) : b;   // passt nicht alles: Mitte der kaufbaren Skills
+  view.x = w / 2 - (c.x0 + c.x1) / 2 * view.scale;
+  view.y = safeTop + safeH / 2 - (c.y0 + c.y1) / 2 * view.scale;
+  applyTransform();
+}
+
 function centerView() {
   const { w, safeTop, safeW, safeH } = getSafeFrame();
   const fit = Math.min(safeW / CONTENT_BOUNDS.width, safeH / CONTENT_BOUNDS.height);
@@ -225,6 +276,7 @@ function centerView() {
   applyTransform();
 }
 
+const labels = {};
 for (const [key, pos] of Object.entries(branchSpots)) {
   const b = BRANCHES[key];
   const l = document.createElement('div');
@@ -233,6 +285,7 @@ for (const [key, pos] of Object.entries(branchSpots)) {
   l.style.top = pos.y + 'px';
   l.style.color = b.color;
   l.textContent = b.name;
+  labels[key] = l;
   world.appendChild(l);
 }
 
@@ -327,19 +380,24 @@ function describe(s) {
   else if (have < cost) status = isMoney ? `Noch ${money(cost - have)} nötig` : `Noch ${cost - have} Punkt(e) nötig`;
   else status = 'Klick zum Kaufen';
 
+  const star = MASTERY[s.id] ? `<br><span class="star-tx">⭐ ${lvl >= max ? 'Voll ausgebaut' : 'Auf voller Stufe'}: ${MASTERY[s.id]}</span>` : '';
   const lvlTxt = max > 1 ? ` · Stufe ${lvl}/${max}` : (lvl > 0 ? ' · Aktiv' : '');
   const costTxt = lvl >= max ? '' : isMoney ? `Maschine · Preis: ${money(cost)} · ` : `Kosten: ${cost} Punkt${cost !== 1 ? 'e' : ''} · `;
-  info.innerHTML = `<b>${s.icon} ${s.name}${lvlTxt}</b><br>${s.desc}<br><span style="color:#ffd24a">${costTxt}${status}</span>`;
+  info.innerHTML = `<b>${s.icon} ${s.name}${lvlTxt}</b><br>${s.desc}${star}<br><span style="color:#ffd24a">${costTxt}${status}</span>`;
 }
 
 export function refresh() {
+  computeSeen();
   for (const s of SKILLS) {
     const lvl = levelOf(s.id);
     const max = maxLevelOf(s);
     const el = nodes[s.id];
     el.className = 'node' + (s.shape === 'diamond' ? ' diamond' : '')
       + (lvl >= max ? ' maxed' : lvl > 0 ? ' owned' : canBuy(s.id) ? ' avail' : tierLocked(s) ? ' tierlock' : '')
-      + (s.id === selectedId ? ' selected' : '');
+      + (s.id === selectedId ? ' selected' : '')
+      + (seen[s.id] === 'on' ? '' : ' ' + seen[s.id])
+      + (MASTERY[s.id] && mastered(s.id) ? ' star' : '');
+    el.querySelector('.ico').textContent = seen[s.id] === 'hint' ? '?' : s.icon;
     const badge = el.querySelector('.lvl');
     if (tierLocked(s) && lvl === 0) {
       badge.style.display = 'block';
@@ -354,8 +412,13 @@ export function refresh() {
   for (const item of lines) {
     const active = levelOf(item.from) > 0 && levelOf(item.to) > 0;
     const ready = levelOf(item.from) > 0;
+    item.ln.style.display = seen[item.from] === 'on' && seen[item.to] !== 'away' ? '' : 'none';
     item.ln.setAttribute('opacity', active ? '0.95' : ready ? '0.45' : '0.16');
     item.ln.setAttribute('stroke-width', active ? '6' : '4');
+  }
+  // Überschriften nur zeigen, wenn der Ast schon bis dorthin gewachsen ist
+  for (const [key, pos] of Object.entries(branchSpots)) {
+    labels[key].style.display = SKILLS.some((s) => s.branch === key && seen[s.id] !== 'away' && Math.hypot(s.x - pos.x, s.y - pos.y) < 420) ? '' : 'none';
   }
   const boughtCount = SKILLS.filter((s) => levelOf(s.id) > 0).length;
   const multStr = prestigeMult().toFixed(1).replace('.', ',');
@@ -365,6 +428,7 @@ export function refresh() {
   updateSelection();
   updatePrestigeButton();
   updateSharpButton();
+  updateTitanButton();
 }
 
 export function showTree(info_, handlers) {
@@ -373,10 +437,11 @@ export function showTree(info_, handlers) {
   onBought = handlers.onBought || (() => {});
   onPrestige = handlers.onPrestige || (() => {});
   onSharpen = handlers.onSharpen || (() => {});
+  onTitan = handlers.onTitan || (() => {});
   prestigeConfirm = false;
   root.style.display = 'flex';
   refresh();
-  centerView();
+  focusView();
 }
 
 export function hideTree() {
@@ -457,7 +522,7 @@ buybtn.addEventListener('click', () => {
 prestigebtn.addEventListener('click', () => {
   if (!canPrestige()) {
     const tier = progress.tier || 1;
-    info.innerHTML = `<b>🏭 Werk-Ausbau (Werk #${tier} → #${tier + 1})</b><br>Noch nicht bereit. Verdiene in diesem Werk <b>$${prestigeTarget().toLocaleString('de-DE')}</b> (aktuell $${(progress.tierEarned || 0).toLocaleString('de-DE')}) oder schalte <b>${boughtSkillCount()}/${minSkillsForPrestige()}</b> Skills frei.<br><span style="color:#ffd24a">Belohnung: dauerhaft +50 % Geld &amp; +3 Startpunkte pro Stufe!</span>`;
+    info.innerHTML = `<b>🏭 Werk-Ausbau (Werk #${tier} → #${tier + 1})</b><br>Noch nicht bereit. Verdiene in diesem Werk <b>$${prestigeTarget().toLocaleString('de-DE')}</b> (aktuell $${(progress.tierEarned || 0).toLocaleString('de-DE')}) oder schalte <b>${boughtSkillCount()}/${minSkillsForPrestige()}</b> Skills frei.<br><span style="color:#ffd24a">Belohnung: dauerhaft +50 % Geld, +3 Startpunkte pro Stufe und ein Patent nach Wahl!</span>`;
     return;
   }
   if (!prestigeConfirm) {
@@ -465,7 +530,7 @@ prestigebtn.addEventListener('click', () => {
     updatePrestigeButton();
     const tier = progress.tier || 1;
     const nextMult = (1 + tier * 0.5).toFixed(1).replace('.', ',');
-    info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (Geld, Maschinen und Skills werden zurückgesetzt, neue Äste werden frei)!</span>`;
+    info.innerHTML = `<b>⚠️ Werk-Ausbau bestätigen!</b><br>Neustart bei Tag 1 als <b>Werk #${tier + 1}</b> mit dauerhaft <b>×${nextMult}</b> Geld-Multiplikator und <b>${tier * 3}</b> Startpunkten.<br><span style="color:#ff9c2a">Nochmal klicken zum Ausbauen (Geld, Maschinen und Skills werden zurückgesetzt, neue Äste werden frei). Dafür suchst du dir ein Patent aus!</span>`;
     return;
   }
   prestigeConfirm = false;
@@ -474,15 +539,15 @@ prestigebtn.addEventListener('click', () => {
   onPrestige();
   refresh();
   info.innerHTML = `<b>🏭 Werk #${progress.tier} eröffnet!</b><br>Dauerhafter Multiplikator: <b>×${prestigeMult().toFixed(1).replace('.', ',')}</b> · Du hast <b>${progress.points}</b> Startpunkte zum Verteilen!`;
-  centerView();
+  focusView();
 });
 
 nextbtn.addEventListener('click', () => { prestigeConfirm = false; onNext(); });
 addEventListener('resize', () => {
-  if (treeOpen()) centerView();
+  if (treeOpen()) focusView();
 });
 addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && treeOpen()) {
+  if (e.code === 'Space' && treeOpen() && !choiceOpen()) {
     e.preventDefault();
     prestigeConfirm = false;
     onNext();

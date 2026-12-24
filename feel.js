@@ -1,12 +1,11 @@
-// Spielgefühl: Sog-Trichter, Funken/Späne/Münzen (alles EIN InstancedMesh), fliegende Geldzahlen, Schilder-Stapel.
+// Spielgefühl: Sog-Trichter, Funken/Späne/Münzen (alles EIN InstancedMesh), fliegende Geldzahlen.
 // main.js ruft nur einzelne Zeilen auf; ohne Aktion ist alles unsichtbar (0 zusätzliche Draw-Calls).
 import * as THREE from 'three';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const MAX_BITS = 240;
-const MAX_NUMBERS = 14;
-const MAX_PLATES = 12;
+const MAX_NUMBERS = 3; // mehr gleichzeitig wirkt unruhig, weitere Treffer werden zusammengezählt
 
 // Teilchen-Arten
 const SPARK = 0, CHIP = 1, COIN = 2, SUCK = 3;
@@ -43,16 +42,6 @@ const CSS = `
 @keyframes flPulseA { 0% { transform: skewX(-7deg) scale(1); } 35% { transform: skewX(-7deg) scale(1.09) rotate(-1.2deg); border-color: #ffd24a; } 100% { transform: skewX(-7deg) scale(1); } }
 @keyframes flPulseB { 0% { transform: skewX(-7deg) scale(1); } 35% { transform: skewX(-7deg) scale(1.09) rotate(1.2deg); border-color: #ffd24a; } 100% { transform: skewX(-7deg) scale(1); } }
 #money-card { transform-origin: 20% 50%; }
-#fl-pile { position: relative; width: 262px; height: 0; }
-#fl-pile.on { height: 128px; }
-.fl-plate { position: absolute; min-width: 62px; padding: 2px 9px 3px; border-radius: 5px; border: 2px solid #161a21; background: #f5f2e8; color: #1b2027; font-weight: 900; font-size: 15px; line-height: 1.05; text-align: center; white-space: nowrap; box-shadow: 0 3px 0 #0e1014; visibility: hidden; }
-.fl-plate small { display: block; font-size: 9px; letter-spacing: 1px; background: #1b2027; color: #f5f2e8; border-radius: 3px; margin: 1px -4px 0; padding: 1px 3px; }
-.fl-plate small:empty { display: none; }
-.fl-plate.normal { box-shadow: 0 3px 0 #0e1014, inset 0 -4px 0 #63d97e; }
-.fl-plate.crit { background: #ff9c2a; } .fl-plate.bitcoin { background: #ffd42e; } .fl-plate.press { background: #7cc6ff; } .fl-plate.event { background: #d7a6ff; }
-@keyframes flPlateA { 0% { transform: rotate(var(--r)) translateY(-26px) scale(1.7); opacity: 0; } 9% { transform: rotate(var(--r)) scale(.92); opacity: 1; } 14%, 78% { transform: rotate(var(--r)) scale(1); opacity: 1; } 100% { transform: rotate(calc(var(--r) * 3)) translateY(46px); opacity: 0; } }
-@keyframes flPlateB { 0% { transform: rotate(var(--r)) translateY(-26px) scale(1.7); opacity: 0; } 9% { transform: rotate(var(--r)) scale(.92); opacity: 1; } 14%, 78% { transform: rotate(var(--r)) scale(1); opacity: 1; } 100% { transform: rotate(calc(var(--r) * 3)) translateY(46px); opacity: 0; } }
-@media (max-width: 600px) { #fl-pile { width: 160px; } #fl-pile.on { height: 100px; } .fl-plate { font-size: 11px; min-width: 40px; padding: 1px 5px 2px; } .fl-plate small { font-size: 7px; letter-spacing: .3px; margin: 1px -2px 0; } }
 @media (prefers-reduced-motion: reduce) { #money-card { animation: none !important; } }
 `;
 
@@ -99,7 +88,7 @@ export function createFeel({ scene, camera, PIT }) {
     const cols = SPARK_COLORS[mat] || SPARK_COLORS.stahl;
     for (let k = 0; k < count; k++) {
       const a = Math.random() * 6.283, s = side * (0.3 + Math.random() * 0.7);
-      emit(SPARK, x + rand(-0.25, 0.25), y, z + rand(-0.4, 0.4), Math.cos(a) * s, up * rand(0.6, 1.12), Math.sin(a) * s, rand(1.0, 1.75), rand(0.036, 0.058), 0.06, pick(cols), 1.7);
+      emit(SPARK, x + rand(-0.25, 0.25), y, z + rand(-0.4, 0.4), Math.cos(a) * s, up * rand(0.6, 1.12), Math.sin(a) * s, rand(1.0, 1.75), rand(0.036, 0.058), 0.06, pick(cols), 1.35);
     }
   }
   function chipJet(x, y, z, count, mat, up, side) {
@@ -222,7 +211,7 @@ export function createFeel({ scene, camera, PIT }) {
         float view = mix(0.22, 1.0, smoothstep(0.05, 0.42, length(ndc * vec2(1.4, 1.0)))); // Bildmitte bleibt frei
         float al = uA * ends * view * (0.10 + max(0.0, s) * 0.95 + rings * 1.4);
         vec3 c = mix(mix(vec3(0.62, 0.95, 1.0), vec3(0.22, 0.80, 1.0), vK), vec3(1.0, 0.45, 0.10), uFull);
-        gl_FragColor = vec4(c * al * 1.9, min(0.75, al * 1.25));
+        gl_FragColor = vec4(c * al * 1.5, min(0.65, al * 1.05));
       }`,
   });
   const vortex = new THREE.Mesh(vortexGeo, vortexMat);
@@ -288,10 +277,10 @@ export function createFeel({ scene, camera, PIT }) {
     if (g.item !== item) {
       g.item = item;
       g.kick = 1;
-      sparkJet(sh.x, y, sh.z, 26, mat, 8.4, 3.0);
+      sparkJet(sh.x, y, sh.z, 16, mat, 8.4, 3.0);
       chipJet(sh.x, y, sh.z, 8, mat, 7.2, 2.6);
     }
-    g.acc += dt * 38;
+    g.acc += dt * 24;
     while (g.acc > 1) {
       g.acc -= 1;
       if (Math.random() < 0.16) chipJet(sh.x, y, sh.z, 1, mat, 6.6, 2.3);
@@ -335,7 +324,7 @@ export function createFeel({ scene, camera, PIT }) {
   }
   function setNumber(o) {
     o.el.textContent = (o.kind === 'bitcoin' ? '₿ ' : '+$') + o.amount.toLocaleString('de-DE');
-    const px = clamp(17 + 11 * Math.log10(Math.max(1, o.amount)), 26, 66) * (o.kind === 'normal' ? 1 : 1.18) * (innerWidth < 600 ? 0.72 : 1);
+    const px = clamp(14 + 8 * Math.log10(Math.max(1, o.amount)), 22, 46) * (o.kind === 'normal' ? 1 : 1.18) * (innerWidth < 600 ? 0.72 : 1);
     o.el.style.fontSize = Math.round(px) + 'px';
     o.px = px;
   }
@@ -343,12 +332,12 @@ export function createFeel({ scene, camera, PIT }) {
   function money(worldPos, amount, kind = 'normal') {
     if (!(amount > 0)) return;
     tP.copy(worldPos).project(camera);
-    if (tP.z > 1) { pulse(); return; } // hinter dem Spieler: nur Karte und Schild
+    if (tP.z > 1) { pulse(); return; } // hinter dem Spieler: nur die Geld-Karte
     let o = null, live = 0, oldest = null;
     for (const q of numbers) {
       if (!q.on) continue;
       live++;
-      if (q.t < q.hold && q.kind === kind && q.t < 0.24) o = q;
+      if (q.t < q.hold && q.kind === kind) o = q;
       if (q.t < q.hold && (!oldest || q.t < oldest.t)) oldest = q;
     }
     if (!o && live >= MAX_NUMBERS) o = oldest;
@@ -357,6 +346,7 @@ export function createFeel({ scene, camera, PIT }) {
     if (o) { // schnelle Treffer zusammenfassen
       o.amount += amount;
       o.bump = 1;
+      if (o.kind === 'normal' && kind !== 'normal') { o.kind = kind; o.el.className = 'fl-num ' + kind; }
       setNumber(o);
       return;
     }
@@ -428,44 +418,6 @@ export function createFeel({ scene, camera, PIT }) {
     if (txt !== lastText && moneyEl) { lastText = txt; moneyEl.textContent = txt; }
   }
 
-  // ---------- Stapel schräger Geldschilder unter der Geld-Karte ----------
-  const plates = [];
-  let pile = null, plateNo = 0, plateLive = 0;
-  /** true = als Schild gezeigt; false = main.js zeigt wie bisher eine Text-Pille. */
-  function plate(text, kind) {
-    const m = /^(\+\$[\d.]+)\s*(.{0,18})$/.exec(text);
-    const feed = m && document.getElementById('money-feed');
-    if (!feed) return false;
-    if (!pile) { pile = document.createElement('div'); pile.id = 'fl-pile'; feed.before(pile); }
-    const i = plateNo++ % MAX_PLATES;
-    let p = plates[i];
-    if (!p) {
-      const el = document.createElement('div');
-      const amt = document.createElement('span'), sub = document.createElement('small');
-      el.append(amt, sub);
-      pile.appendChild(el);
-      p = plates[i] = { el, amt, sub, flip: false, on: false };
-      el.addEventListener('animationend', () => {
-        p.on = false; el.style.visibility = 'hidden';
-        if (--plateLive <= 0) { plateLive = 0; pile.classList.remove('on'); }
-      });
-    }
-    if (!p.on) { p.on = true; plateLive++; }
-    p.amt.textContent = '+$' + Number(m[1].slice(2).replace(/\./g, '')).toLocaleString('de-DE'); p.sub.textContent = m[2];
-    const small = innerWidth < 600, colW = small ? 50 : 82, rowH = small ? 23 : 29;
-    const el = p.el, st = el.style;
-    el.className = 'fl-plate ' + kind;
-    st.left = ((i % 3) * colW + rand(-6, 8)).toFixed(0) + 'px';
-    st.top = (((i / 3) | 0) * rowH + rand(-3, 6) + (i % 3) * 3).toFixed(0) + 'px';
-    st.zIndex = plateNo % 1000;
-    st.setProperty('--r', rand(-11, 8).toFixed(1) + 'deg');
-    p.flip = !p.flip;
-    st.animation = `${p.flip ? 'flPlateA' : 'flPlateB'} 2.3s ease-out both`;
-    st.visibility = 'visible';
-    pile.classList.add('on');
-    return true;
-  }
-
   // ---------- Gesamt ----------
   let idle = true;
   function update(dt) {
@@ -493,5 +445,5 @@ export function createFeel({ scene, camera, PIT }) {
     renderer.compile(vortex, camera, scene);
     renderer.setRenderTarget(prev);
   }
-  return { suction, stretch, grind, fountain, money, showMoney, plate, update, clear, prewarm, bits, vortex, get active() { return n; }, get numbers() { return numbers.filter((o) => o.on).length; } };
+  return { suction, stretch, grind, fountain, money, showMoney, update, clear, prewarm, bits, vortex, get active() { return n; }, get numbers() { return numbers.filter((o) => o.on).length; } };
 }

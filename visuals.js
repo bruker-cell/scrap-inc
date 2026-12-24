@@ -230,7 +230,7 @@ export function tuneVacuumRingMaterial(target, options = {}) {
  * Stimmt einen `UnrealBloomPass` fein ab, damit stark gesättigte Emissives (Cyan-Ringe, LEDs)
  * farbtreu bleiben und der restliche Hallen-Bloom weich wirkt.
  */
-export function tuneBloomPass(bloomPass, { threshold = 0.94, strength = 0.30, radius = 0.45 } = {}) {
+export function tuneBloomPass(bloomPass, { threshold = 0.94, strength = 0.23, radius = 0.45 } = {}) {
   if (!bloomPass) return bloomPass;
   if ('threshold' in bloomPass && Number.isFinite(threshold)) bloomPass.threshold = threshold;
   if ('strength' in bloomPass && Number.isFinite(strength)) bloomPass.strength = strength;
@@ -810,10 +810,11 @@ const haloTex = (() => {
   return t;
 })();
 const haloMatCache = new Map();
+const HALO_DIM = 0.75; // alle Lichthöfe gemeinsam dämpfen (1 = volle Stärke)
 
 /** Fügt ein weiches additives Glow-Sprite als Kind von `parent` hinzu. */
 export function addGlowHalo(parent, { color = 0xffffff, size = 1.2, opacity = 0.45, pos = [0, 0, 0] } = {}) {
-  const op = Number.isFinite(opacity) ? opacity : 0.45;
+  const op = (Number.isFinite(opacity) ? opacity : 0.45) * HALO_DIM;
   const sz = Number.isFinite(size) ? size : 1.2;
   const key = `${color}_${op.toFixed(2)}`;
   let mat = haloMatCache.get(key);
@@ -1022,7 +1023,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     map: haloTex,
     color: 0xa4f2ff,
     transparent: true,
-    opacity: 0.26,
+    opacity: 0.20,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -1191,7 +1192,7 @@ export function buildProps(scene, { ROOM, GATE, EL }) {
     g.fillText('SCHREDDER!', w / 2, 430);
   });
   // 4. Links-Süd (Westwand): Knalliges Sicherheits-Poster ("SAUGER NICHT INS GESICHT!")
-  addPoster(-ROOM.x + 0.04, 4.6, 7.6, Math.PI / 2, (g, w, h) => {
+  addPoster(-ROOM.x + 0.04, 5.35, 7.6, Math.PI / 2, (g, w, h) => {
     const bg = g.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, '#ff4d2e'); bg.addColorStop(0.6, '#c42416'); bg.addColorStop(1, '#1a1d24');
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
@@ -1607,7 +1608,7 @@ const TIER_THEMES = {
     envIntensity: 0.85,
     led: 0xd8f8ff,
     ledEmissive: 0xd8f8ff,
-    ledIntensity: 1.4,
+    ledIntensity: 1.15,
     ledHalo: 0xa4f2ff,
   },
   2: {
@@ -1623,7 +1624,7 @@ const TIER_THEMES = {
     envIntensity: 0.95,
     led: 0x4ff6ff,
     ledEmissive: 0x00e5ff,
-    ledIntensity: 2.1,
+    ledIntensity: 1.7,
     ledHalo: 0x38ecff,
   },
   3: {
@@ -1639,7 +1640,7 @@ const TIER_THEMES = {
     envIntensity: 1.05,
     led: 0xffe07a,
     ledEmissive: 0xffb700,
-    ledIntensity: 2.0,
+    ledIntensity: 1.65,
     ledHalo: 0xffcc44,
   },
 };

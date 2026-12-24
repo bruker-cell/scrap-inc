@@ -6,13 +6,14 @@ import { EffectComposer } from './vendor/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/postprocessing/OutputPass.js';
-import { CONFIG, ACHIEVEMENTS } from './config.js';
+import { CONFIG, ACHIEVEMENTS, FINDS, PATENTS } from './config.js';
 import {
   progress, load, save, stat, levelOf,
   exportSaveString, importSaveString, loadAudioPrefs, saveAudioPrefs, getNextMilestone, addEarned,
   recordScrap, recordDay, checkAchievements, achievementState, anyBuyable, sharpenCost, saveCut,
+  mastered, hasPatent, patentsOpen, choosePatent, titanNext, buyTitan,
 } from './progress.js';
-import { showTree, hideTree } from './tree.js';
+import { showTree, hideTree, refresh as refreshTree } from './tree.js';
 import {
   setupLook, floorMaterial, updateInteriorEnv, applyStylizedRim, buildProps, createLightShaft, createDust, Particles,
   addGlowHalo, addContactShadow, createCanLabelTextures, conveyorBeltTexture,
@@ -28,6 +29,12 @@ import { createSfx } from './sfx.js';
 import { createGoals } from './goals.js';
 import { createCutting } from './cutting.js';
 import { createCutUi, CUT_DESK } from './cutting-ui.js';
+import { createWrecks } from './wrecks.js';
+import { createFinds, SHELF } from './finds.js';
+import { createTitan } from './titan.js';
+import { openChoice, choiceOpen } from './choice.js';
+import { createQuality, MODES } from './quality.js';
+import { seeded, dayOffers, resolveEvent, dayFx, wreckDeliveries, pickWreckKind, wreckLoot, rollFind } from './abriss-logic.js';
 
 const RIM_OPTS = { color: 0xfff2cc, strength: 0.24, power: 2.6 };
 const BATCH_MAT_HERO = applyStylizedRim(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.30, vertexColors: true }), RIM_OPTS);
@@ -553,23 +560,21 @@ function loadCc0Gltf(name, onOk) {
     }
   });
 
-  // 4. Paletten (4× als Basis unter Frachtkisten, 1 InstancedMesh)
+  // 4. Paletten (3× als Basis unter Frachtkisten, 1 InstancedMesh)
   const pallets = [
     { x: 4.8, y: 0, z: -12.6, ry: 0.05 },
     { x: -5.3, y: 0, z: -12.6, ry: -0.06 },
-    { x: -10.6, y: 0, z: 6.8, ry: 0.02 },
     { x: 10.6, y: 0, z: 7.6, ry: -0.04 },
   ];
   loadCc0Gltf('pallet', (gltf) => {
     makeInstancedFromGltf(gltf, pallets, { castShadow: false });
   });
 
-  // 5. Orange Frachtkisten (5× auf Paletten, 1 InstancedMesh)
+  // 5. Orange Frachtkisten (4× auf Paletten, 1 InstancedMesh)
   const cargoBoxes = [
     { x: 4.8, y: 0.18, z: -12.6, ry: 0.12, s: 0.72 },
     { x: -5.3, y: 0.18, z: -12.6, ry: -0.15, s: 0.74 },
     { x: -5.3, y: 0.18 + 0.78 * 0.74, z: -12.6, ry: 0.28, s: 0.64 },
-    { x: -10.6, y: 0.18, z: 6.8, ry: 0.06, s: 0.70 },
     { x: 10.6, y: 0.18, z: 7.6, ry: -0.12, s: 0.70 },
   ];
   loadCc0Gltf('box_cargo', (gltf) => {
@@ -1808,12 +1813,15 @@ function spawnDelivery() {
   const btcChance = (stat('bitcoinChance') || 0) + (evId === 'krypto' ? (CONFIG.events.krypto?.bonus ?? 0.08) * evBoost : 0);
   const shChance = (stat('shinyChance') || 0) + (evId === 'gold' ? 0.20 * evBoost : 0);
   const sturmBonus = 0.5 * evBoost;
-  const basePieces = stat('pieces') || CONFIG.day.piecesPerDelivery;
+  const basePieces = (stat('pieces') || CONFIG.day.piecesPerDelivery) * todayFx().pieces;
   const count = Math.round(basePieces * (evId === 'sturm' ? (1 + sturmBonus) : 1));
   if (evId === 'sturm') pushMoneyFeed(`🌪️ EVENT BONUS! +${Math.round(sturmBonus * 100)}% SCHROTT`, 'event');
+  let glow = false;
   for (let i = 0; i < count; i++) {
     const isBtc = btcChance > 0 && Math.random() < btcChance;
-    const isShiny = !isBtc && shChance > 0 && Math.random() < shChance;
+    const own = shChance > 0 && Math.random() < shChance;
+    const isShiny = !isBtc && (own || glow);
+    glow = own && mastered('y2');                  // Glanz steckt das nächste Teil an
     const g = isBtc ? makeBitcoinScrap() : makeScrap(pickScrapType(), isShiny);
     g.position.set(rand(-2.2, 2.2), rand(2.5, 4.2), -ROOM.z - 1.5 - i * 0.25);   // draußen vor dem Tor
     g.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
@@ -1823,6 +1831,9 @@ function spawnDelivery() {
     scene.add(g);
     floorScrap.push(g);
   }
+  const at = Math.max(0, state.nextDelivery - 1);
+  const rng = seeded('wrack', state.day, activeTier(), progress.stats.days, at);
+  for (const d of state.wreckPlan) if (d === at) wrecks.spawn(pickWreckKind(state.day, activeTier(), rng));
   syncScrapInstances();
 }
 
@@ -1942,7 +1953,7 @@ function itemBaseValue(item) {
   if (item && typeof item === 'object' && item.bitcoin) {
     return Math.round(300 * Math.max(1, stat('bitcoinMult') || 1));
   }
-  const base = CONFIG.scrap[itemType(item)]?.value || 10;
+  const base = (CONFIG.scrap[itemType(item)]?.value || 10) * todayFx().value(itemType(item));
   return (item && typeof item === 'object' && item.shiny) ? base * 2 : base;
 }
 function itemProduct(item) {
@@ -1962,6 +1973,9 @@ function scrapObjWeight(obj) {
   return CONFIG.scrap[obj.userData.type || 'blech']?.weight || 1;
 }
 
+// Tages-Event als Faktoren (abriss-logic.js), nach dem gewählten Angebot
+function todayFx() { return dayFx(state.event, Math.max(1, stat('eventBoost') || 1)); }
+
 // ---------- Spielzustand ----------
 const state = {
   money: progress.money, day: progress.day, time: 0,
@@ -1978,6 +1992,8 @@ const state = {
   combo: 0, comboTimer: 0,
   shake: 0,
   recoil: 0,
+  tenth: 0,                         // zählt Teile für „jedes 10. zahlt dreifach“
+  wreckPlan: [],                    // in welchen Lieferungen heute Wracks kommen
   event: null,
   deliveryTimes: [],
   dayClock: 0,                      // Sekunden seit Tagesbeginn (läuft auch nach Feierabend weiter)
@@ -1991,7 +2007,7 @@ function bucketSlots() { return state.bucket.reduce((s, item) => s + itemWeight(
 function addShake(amount) { state.shake = Math.min(0.18, (state.shake || 0) + amount); }
 function addRecoil(amount) { state.recoil = Math.min(0.028, (state.recoil || 0) + amount); }
 // Verschleiß: stumpfe Messer/Walzen schneiden langsamer und bringen weniger Geld
-function bladeLevel() { return Math.max(0, Math.min(1, progress.blade ?? 1)); }
+function bladeLevel() { return Math.max(hasPatent('messer') ? 0.6 : 0, Math.min(1, progress.blade ?? 1)); }
 function bladeValueMult() {
   const minV = CONFIG.wear?.minValue ?? 0.5;
   return minV + (1 - minV) * bladeLevel();
@@ -2001,13 +2017,18 @@ const cutting = createCutting({ scrap: CONFIG.scrap, getTier: activeTier, getSto
 const cutFx = (item) => cutting.effect(itemType(item));
 function wearBlade(item) {
   const before = bladeLevel();
-  progress.blade = Math.max(0, before - (CONFIG.wear?.perPiece ?? 0.005) * cutFx(item).wear);
+  progress.blade = Math.max(hasPatent('messer') ? 0.6 : 0, before - (CONFIG.wear?.perPiece ?? 0.005) * cutFx(item).wear * (mastered('r3') ? 0.5 : 1));
   cutUi.piece(itemType(item));
   const warnAt = CONFIG.wear?.warnAt ?? 0.35;
   if (before >= warnAt && progress.blade < warnAt) {
-    pushMoneyFeed('🔧 MESSER STUMPF: im Skilltree nachschleifen', 'event');
     banner('Messer werden stumpf! Weniger Geld pro Teil. Im Skilltree nachschleifen.', 4);
   }
+}
+/** Skill „Schärfere Zähne“ voll: jedes 10. Teil zahlt dreifach. */
+function tenthMult() {
+  if (!mastered('r1')) return 1;
+  state.tenth = (state.tenth + 1) % 10;
+  return state.tenth === 0 ? 3 : 1;
 }
 function effectiveSecondsPerPiece() {
   const minS = CONFIG.wear?.minSpeed ?? 0.5;
@@ -2065,34 +2086,131 @@ function updateEventHud() {
 }
 updateMilestoneHud(true);
 
+// Wracks, Fundstücke und Riesenroboter
+const wrecks = createWrecks({
+  scene, camera, rim: RIM_OPTS,
+  damage: () => (1 + (mastered('b3') ? 1 : 0)) * (hasPatent('hammer') ? 2 : 1),
+  loot: (kind) => wreckLoot(kind, { pieces: stat('pieces'), tier: activeTier(), mult: mastered('g6') ? 1.5 : 1 }),
+  eject(type, p, dir) {
+    const g = makeScrap(type, Math.random() < (stat('shinyChance') || 0));
+    const v = rand(1.4, 3.4);
+    g.position.set(p.x + dir.x * 0.5, Math.max(0.6, p.y), p.z + dir.z * 0.5);
+    Object.assign(g.userData, { falling: true, vx: dir.x * v || 0.01, vz: dir.z * v, vy: rand(3, 6) });
+    scene.add(g);
+    floorScrap.push(g);
+  },
+  onHit(p, weak, w) {
+    sparks.burst(p.x, p.y, p.z, weak ? 16 : 8, weak ? 4 : 2.8, 0.45, weak ? 0xffd24a : 0xffa25a);
+    if (sfxOn()) sfx.hammer(weak);
+    addShake(weak ? 0.07 : 0.045);
+  },
+  onLand(p) {
+    puffs.burst(p.x, 0.2, p.z, 14, 2.0, 1.0, 0x8a7358);
+    if (sfxOn()) sfx.press(0.7);
+    addShake(0.09);
+  },
+  onBreak(w, c) {
+    sparks.burst(c.x, c.y, c.z, 30, 5, 0.8, 0xffb04a);
+    puffs.burst(c.x, 0.4, c.z, 18, 2.2, 1.2, 0x9a8a78);
+    if (sfxOn()) sfx.crash();
+    addShake(0.14);
+    progress.stats.wrecks += 1;
+    const find = rollFind({ finds: progress.finds, dry: progress.dry, always: hasPatent('nase') });
+    progress.dry = find ? 0 : progress.dry + 1;
+    if (find === 'bitcoin') {
+      const g = makeBitcoinScrap();
+      g.position.set(c.x, c.y, c.z);
+      Object.assign(g.userData, { falling: true, vx: 0.4, vz: 0.8, vy: 6 });
+      scene.add(g);
+      floorScrap.push(g);
+    } else if (find) finds.drop(find, c);
+    announceAchievements(checkAchievements());
+    safeSave();
+  },
+});
+const finds = createFinds({
+  scene, camera, rim: RIM_OPTS, getOwned: () => progress.finds,
+  onTaken(f) {
+    if (!progress.finds.includes(f.id)) progress.finds.push(f.id);
+    announceAchievements(checkAchievements());
+    banner(`${f.icon} Fundstück ${progress.finds.length}/${FINDS.length}: ${f.name} (${f.desc})`, 5);
+    if (sfxOn()) sfx.find();
+    safeSave();
+  },
+});
+const titan = createTitan({
+  scene, rim: RIM_OPTS, getStage: () => progress.titan,
+  onImpact(p) {
+    puffs.burst(p.x, 1, p.z + 2, 24, 4, 1.4, 0xb09a80);
+    sparks.burst(p.x, 6, p.z + 3, 40, 7, 1.1, 0xffb04a);
+    if (sfxOn()) sfx.press(1);
+  },
+  onAwake() { if (sfxOn()) { sfx.crash(); sfx.find(); } },
+});
+
+// Grafik-Stufe (quality.js): schaltet auf langsamen Rechnern selbst herunter
+const quality = createQuality({
+  persist: !isDemo,
+  apply({ ratio, bloom, shadows }) {
+    const r = Math.min(window.devicePixelRatio, ratio);
+    renderer.setPixelRatio(r);
+    composer?.setPixelRatio(r);
+    if (bloomPass) bloomPass.enabled = bloom;
+    sun.castShadow = shadows > 0;
+    if (shadows && sun.shadow.mapSize.x !== shadows) {
+      sun.shadow.mapSize.set(shadows, shadows);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+  },
+});
+function syncGfxButtons() {
+  $('btn-gfx').textContent = `✨ ${MODES[quality.mode]}`;
+  $('btn-shake').classList.toggle('muted', !quality.shake);
+}
+$('btn-gfx').addEventListener('click', (e) => { e.stopPropagation(); quality.next(); syncGfxButtons(); });
+$('btn-shake').addEventListener('click', (e) => { e.stopPropagation(); quality.toggleShake(); syncGfxButtons(); });
+syncGfxButtons();
+
 // Ziele: Tagesaufträge und Tutorial (goals.js)
 const goals = createGoals({
   scene, camera, state, progress, floorScrap, stat, config: CONFIG, addEarned, save: safeSave, isDemo,
   forceTutorial: params.get('tutorial') === '1', noTutorial: params.has('tree'),
   tier: activeTier, player: () => player, hasPress: () => levelOf('r4') > 0 || levelOf('r11') > 0,
   pit: PIT, elevator: new THREE.Vector3(-ROOM.x + 0.7, 0, 0), gate: { x: 0, z: -9 }, slotsUsed: () => bucketSlots(),
-  banner: (t, s) => banner(t, s), feed: (t, k) => pushMoneyFeed(t, k), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
+  dayFx: todayFx,
+  banner: (t, s) => banner(t, s), sound: () => playPayoutSound('crit'), blip: (f, d, v) => blip(f, d, v),
   modalOpen: () => isSaveModalOpen(), closeStats: () => closeStatsModal(),
 });
 
-function startDay(forcedEventId = null) {
+// Nächste Lieferung sofort rufen (Taste R), damit niemand auf den Laster warten muss
+const canCallDelivery = () => state.phase === 'day' && state.announceLeft <= 0 && state.nextDelivery < state.deliveryTimes.length;
+function callDelivery() {
+  if (!canCallDelivery()) return false;
+  const skip = state.deliveryTimes[state.nextDelivery] - state.time;
+  if (skip > 0) for (let i = state.nextDelivery; i < state.deliveryTimes.length; i++) state.deliveryTimes[i] -= skip;
+  return true;
+}
+function todaysOffers() {
+  return dayOffers({ day: progress.day, tier: activeTier(), days: progress.stats.days, count: CONFIG.offers + (mastered('y1') ? 1 : 0) });
+}
+function startDay(forcedEventId = null) {   // ID oder { id, type } aus der Auswahl
   state.time = 0; state.nextDelivery = 0;
   state.dayClock = 0; state.clearSec = 0;
-  const evMap = CONFIG.events || {};
-  const evKeys = Object.keys(evMap);
-  if (forcedEventId && evMap[forcedEventId]) {
-    state.event = evMap[forcedEventId];
-  } else if (isDemo && evMap.krypto) {
-    state.event = evMap.krypto;
-  } else if (state.day >= 2 && evKeys.length) {
-    state.event = evMap[evKeys[(Math.random() * evKeys.length) | 0]];
-  } else {
-    state.event = null;
+  const pick = progress.pick;
+  if (forcedEventId) progress.pick = typeof forcedEventId === 'string' ? { id: forcedEventId } : { ...forcedEventId };
+  else if (isDemo) progress.pick = { id: 'krypto' };
+  else if (!pick || pick.day !== state.day || pick.tier !== activeTier()) {
+    const offers = todaysOffers();                 // nichts gewählt (alter Spielstand): Zufall
+    progress.pick = offers.length ? offers[(Math.random() * offers.length) | 0] : null;
   }
+  if (progress.pick) Object.assign(progress.pick, { day: state.day, tier: activeTier() });
+  state.event = resolveEvent(progress.pick);
   updateEventHud();
   const n = Math.round(stat('deliveries'));
   state.deliveryTimes = [];
-  for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap'));
+  for (let i = 0; i < n; i++) state.deliveryTimes.push(CONFIG.day.firstDeliverySec + i * stat('deliveryGap') * todayFx().gap);
+  state.wreckPlan = wreckDeliveries(n, 1 + (mastered('g2') ? 1 : 0) + todayFx().wrecks);
   areas.fillStock(floorScrap, makeScrap);
   goals.event('day-start');
 }
@@ -2105,35 +2223,18 @@ function banner(text, sec = 3) {
   banner.t = setTimeout(() => (b.style.opacity = 0), sec * 1000);
 }
 
-let popupSlot = 0;
-let lastPopupTime = 0;
-function popup(worldPos, text, opts = {}) {
-  const v = worldPos.clone().project(camera);
-  if (v.z > 1) return;
-  const now = performance.now();
-  popupSlot = now - lastPopupTime < 650 ? (popupSlot + 1) % 5 : 0;
-  lastPopupTime = now;
-  const el = document.createElement('div');
-  el.className = 'pop'; el.textContent = text;
-  if (opts.color) el.style.color = opts.color;
-  el.style.left = ((v.x + 1) / 2) * innerWidth + 'px';
-  el.style.top = (((1 - v.y) / 2) * innerHeight - popupSlot * 26) + 'px';
-  document.body.appendChild(el);
-  requestAnimationFrame(() => { el.style.transform = 'translateY(-50px)'; el.style.opacity = 0; });
-  setTimeout(() => el.remove(), 1100);
-}
-
+// Nur für Neuigkeiten. Einnahmen zeigt allein feel.money, sonst steht jeder Verkauf mehrfach im Bild.
 function pushMoneyFeed(text, kind = 'normal') {
   const feed = $('money-feed');
-  if (!feed || feel.plate(text, kind)) return;
+  if (!feed) return;
   const el = document.createElement('div');
   el.className = 'feed-pill' + (kind === 'crit' ? ' crit' : kind === 'bitcoin' ? ' bitcoin' : kind === 'event' ? ' event' : kind === 'press' ? ' press' : '');
   el.textContent = text;
   feed.prepend(el);
-  while (feed.children.length > 5) feed.lastElementChild.remove();
+  while (feed.children.length > 2) feed.lastElementChild.remove();
   requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); }, 1150);
-  setTimeout(() => el.remove(), 1550);
+  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); }, 2200);
+  setTimeout(() => el.remove(), 2600);
 }
 
 // ---------- Eimer & Sauger-Kanone in der Hand ----------
@@ -2352,8 +2453,7 @@ function countScrap(item) {
 
 function announceAchievements(list) {
   if (!list || !list.length) return;
-  for (const a of list) pushMoneyFeed(`🏆 ERFOLG: ${a.icon} ${a.name}`, 'event');
-  if (state.phase !== 'tree') banner(`🏆 Erfolg: ${list[0].name}`, 3);
+  if (state.phase !== 'tree') banner(`🏆 Erfolg: ${list.map((a) => a.name).join(', ')}`, 3);
   blip(880, 0.18, 0.1);
   safeSave();
 }
@@ -2367,6 +2467,7 @@ function renderStatsModal() {
     ['Bester Tag', '$' + (st.bestDay || 0).toLocaleString('de-DE')],
     ['Tage geschafft', (st.days || 0).toLocaleString('de-DE')],
     ['Gesamt verdient', '$' + Math.floor(progress.totalEarned || 0).toLocaleString('de-DE')],
+    ['Wracks zerlegt', (st.wrecks || 0).toLocaleString('de-DE')],
     ...goals.statRows(),
   ];
   const grid = $('stats-grid');
@@ -2375,6 +2476,15 @@ function renderStatsModal() {
     const b = document.createElement('b'); b.textContent = val;
     const s = document.createElement('span'); s.textContent = label;
     box.append(b, s); return box;
+  }));
+  $('finds-title').textContent = `Fundstücke ${progress.finds.length}/${FINDS.length} (stehen im Regal links)`;
+  $('finds-grid').replaceChildren(...FINDS.map((f) => {
+    const has = progress.finds.includes(f.id);
+    const box = document.createElement('div'); box.className = 'find' + (has ? ' done' : '');
+    const ic = document.createElement('span'); ic.textContent = has ? f.icon : '❔';
+    const nm = document.createElement('b'); nm.textContent = has ? f.name : '???';
+    box.append(ic, nm, document.createTextNode(has ? f.desc : 'Steckt in einem Wrack'));
+    return box;
   }));
   const list = $('ach-list');
   const done = ACHIEVEMENTS.filter((a) => achievementState(a).done).length;
@@ -2448,6 +2558,9 @@ function applyImportedSaveState() {
   state.queue2.length = 0; state.current2 = null; state.busy2 = 0;
   state.pressQueue.length = 0; state.pressCurrent = null;
   resetCrane();
+  wrecks.clear();
+  finds.sync();
+  titan.sync();
   syncFactoryUpgrades();
   syncTierTheme();
   areas.takeNews();
@@ -2563,14 +2676,16 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' && !e.repeat && (state.phase === 'day' || state.phase === 'evening')) {
     const pitDist = Math.hypot(player.x - PIT.x, player.z - PIT.z);
     const tgE = lookTarget(stat('vacuumPower') > 0 ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
-    if (state.bucket.length > 0 && (pitDist < 4.5 || tgE?.kind === 'pit')) {
+    if (!wrecks.target && state.bucket.length > 0 && (pitDist < 4.5 || tgE?.kind === 'pit')) {
       dropBucketIntoPit();
       return;
     }
-    if (tgE) useBucket();
+    if (wrecks.target) keys.KeyE = true;             // E schlägt auch zu
+    else if (tgE) useBucket();
     return;
   }
-  keys[e.code] = true;
+  if (e.code === 'KeyR' && !e.repeat && callDelivery()) return;
+  if (e.code !== 'KeyE') keys[e.code] = true;
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
 addEventListener('blur', () => { mouseDown = false; updateVacuumAudio(false); for (const k in keys) keys[k] = false; });   // keine hängenden Tasten
@@ -2581,6 +2696,7 @@ $('overlay').addEventListener('click', () => {
   $('overlay').style.display = 'none';
 });
 document.addEventListener('pointerlockchange', () => {
+  $('hud-tools').hidden = Boolean(document.pointerLockElement); // beim Spielen nicht klickbar, also weg (Esc zeigt sie)
   if (!document.pointerLockElement) {
     mouseDown = false;
     updateVacuumAudio(false);
@@ -2635,12 +2751,12 @@ function lookTarget(maxReach = stat('reach')) {
     if (h.object.userData.area !== undefined) return { kind: 'area', area: h.object.userData.area, point: h.point };
     if (h.object.isInstancedMesh && h.object.userData.scrapKind && h.instanceId !== undefined) {
       const o = scrapInstancing.owners[h.object.userData.scrapKind]?.[h.instanceId];
-      if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
+      if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o, point: h.point };
       continue;
     }
     let o = h.object;
     while (o && !o.userData.scrap) o = o.parent;
-    if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o };
+    if (o && !o.userData.falling && !o.userData.carriedByBot && !o.userData.inPit) return { kind: 'scrap', obj: o, point: h.point };
   }
   return null;
 }
@@ -2693,12 +2809,14 @@ function spawnShotProjectile(item, fromPos, toPos, onArrive = null) {
   });
 }
 
-// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl, label = Text im Geld-Feed
+// opts (Spezialmaschinen in den Anbauten): mult = Wert-Faktor, x/y/z = Ort der Geldzahl
 function awardPitScrap(item, originPos = null, opts = null) {
   if (!item) return;
   let payout = Math.round(itemBaseValue(item) * (stat('valueMult') || 1) * bladeValueMult() * cutFx(item).value * (opts?.mult ?? 1));
   wearBlade(item);
-  let isCrit = false;
+  const tenth = tenthMult();
+  payout *= tenth;
+  let isCrit = tenth > 1;
   if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
     payout *= 2;
     isCrit = true;
@@ -2711,12 +2829,8 @@ function awardPitScrap(item, originPos = null, opts = null) {
   }
   const evId = state.event?.id;
   const evBoost = Math.max(1, stat('eventBoost') || 1);
-  let hasEventBonus = false;
   if (evId === 'fieber') {
     payout = Math.round(payout * (1 + 0.15 * evBoost));
-    hasEventBonus = true;
-  } else if ((evId === 'gold' && item.shiny) || (evId === 'krypto' && item.bitcoin)) {
-    hasEventBonus = true;
   }
   state.money += payout;
   addEarned(payout);
@@ -2735,24 +2849,16 @@ function awardPitScrap(item, originPos = null, opts = null) {
   const bz = originPos ? originPos.z : PIT.z;
   sparks.burst(bx, by, bz, isCrit ? 14 : 9, 2.8, 0.55, item.bitcoin ? 0xffd24a : 0x28d7ff);
   const popPos = new THREE.Vector3((opts?.x ?? PIT.x) + rand(-0.6, 0.6), opts?.y ?? 0.75, (opts?.z ?? PIT.z) + rand(-0.6, 0.6));
-  const feedLabel = opts?.label ? ` ${opts.label}` : '';
   const isBtc = !!(item && item.bitcoin);
   feel.money(popPos, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal');
   feel.fountain(bx, bz, payout, isBtc ? 'bitcoin' : isCrit ? 'crit' : 'normal', materialOf(item), opts?.y);
   if (isBtc) {
-    pushMoneyFeed(`+$${payout}`, 'normal');
-    pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('bitcoin');
     addShake(0.11);
   } else if (isCrit) {
-    pushMoneyFeed(`+$${payout}${feedLabel} CRIT!`, 'crit');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('crit');
     addShake(0.055);
   } else {
-    pushMoneyFeed(`+$${payout}${feedLabel}`, 'normal');
-    if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
     playPayoutSound('normal');
     addShake(0.022);
   }
@@ -2762,7 +2868,7 @@ function awardPitScrap(item, originPos = null, opts = null) {
 // Verkauf an der Spezialmaschine eines Anbaus (nur 'ihr' Schrott)
 function awardAreaScrap(item, i) {
   const p = areas.dropPos(i);
-  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z, label: areas.label(i).toUpperCase() });
+  awardPitScrap(item, p, { mult: areas.multOf(i), x: p.x, y: p.y + 0.9, z: p.z });
   areas.pulse(i);
 }
 function dropBucketIntoArea(i) {
@@ -2808,10 +2914,17 @@ function collectScrapObj(obj) {
 }
 
 function useBucket() {
+  if (wrecks.target) return;   // Hammer in der Hand
   const tg = lookTarget(stat('vacuumPower') > 0 ? stat('reach') + stat('vacuumPower') * 3 : stat('reach'));
   if (!tg) return;
   if (tg.kind === 'scrap') {
+    const { x, z } = tg.obj.position;
     if (!collectScrapObj(tg.obj)) { blip(140, 0.15); return; }
+    if (mastered('b1')) {                            // Größerer Eimer voll: gleich eine ganze Handvoll
+      for (const g of [...floorScrap]) {
+        if (!g.userData.falling && !g.userData.carriedByBot && !g.userData.inPit && Math.hypot(g.position.x - x, g.position.z - z) < 1.4) collectScrapObj(g);
+      }
+    }
     if (sfxOn()) sfx.plop();
   } else if (tg.kind === 'area') {
     dropBucketIntoArea(tg.area);
@@ -2838,6 +2951,7 @@ function useBucket() {
 // ---------- Update ----------
 const BEAMS = [
   CUT_DESK.collider,
+  SHELF.collider,
   ...propColliders,
   ...HEAP_COLLIDERS,
   { x0: BELT.x - 0.9, x1: BELT.x + 0.9, z0: BELT.z0, z1: BELT.z1 + 1.8 },
@@ -2857,7 +2971,7 @@ function blocked(x, z) {
   if (stat('shredderCount') >= 2 && x > MACHINE2_COL.x0 && x < MACHINE2_COL.x1 && z > MACHINE2_COL.z0 && z < MACHINE2_COL.z1) return true;
   if (furnace.root.visible && x > FURNACE_COL.x0 && x < FURNACE_COL.x1 && z > FURNACE_COL.z0 && z < FURNACE_COL.z1) return true;
   if (press.root.visible && x > PRESS_COL.x0 && x < PRESS_COL.x1 && z > PRESS_COL.z0 && z < PRESS_COL.z1) return true;
-  if (life.blocks(x, z, player.x, player.z)) return true;
+  if (life.blocks(x, z, player.x, player.z) || wrecks.blocks(x, z, player.x, player.z)) return true;
   if (cc0Colliders.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) return true;
   return BEAMS.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
 }
@@ -2870,25 +2984,27 @@ const tmpTargetPos = new THREE.Vector3();
 function tick(dt) {
   goals.update();
   if (state.phase === 'tree') { updateVacuumAudio(false); feel.clear(); return; }
+  if (state.phase === 'finale') { tickFinale(dt); return; }
   // Laufen
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   const canMove = state.phase === 'day' || state.phase === 'evening';
+  const speed = stat('speed') * (mastered('b2') && (keys.ShiftLeft || keys.ShiftRight) ? 1.45 : 1);
   if (canMove && (f || s)) {
     const len = Math.hypot(f, s);
-    const dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * s) / len * stat('speed') * dt;
-    const dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * s) / len * stat('speed') * dt;
+    const dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * s) / len * speed * dt;
+    const dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * s) / len * speed * dt;
     if (!blocked(player.x + dx, player.z)) player.x += dx;
     if (!blocked(player.x, player.z + dz)) player.z += dz;
   }
   const moving = canMove && (f || s);
-  state.bob = (state.bob || 0) + (moving ? dt * stat('speed') * 1.9 : 0);
+  state.bob = (state.bob || 0) + (moving ? dt * speed * 1.9 : 0);
   if (sfxOn()) sfx.walk(state.bob);
-  const shAmt = state.shake || 0;
+  const shAmt = quality.shake ? state.shake || 0 : 0;
   const shX = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
   const shY = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.24 : 0;
   const shR = shAmt > 0 ? (Math.random() - 0.5) * shAmt * 0.05 : 0;
-  state.shake = Math.max(0, shAmt - dt * 0.45);
+  state.shake = Math.max(0, (state.shake || 0) - dt * 0.45);
   state.recoil = (state.recoil || 0) * Math.exp(-dt * 18);
   if (state.recoil < 0.0002) state.recoil = 0;
   camera.position.set(
@@ -2957,6 +3073,11 @@ function tick(dt) {
       g.userData.vy -= CONFIG.delivery.gravity * dt;
       g.position.y += g.userData.vy * dt;
       g.position.z += g.userData.vz * dt;
+      if (g.userData.vx) {                           // aus einem Wrack geflogen: bleibt in der Halle
+        g.position.x += g.userData.vx * dt;
+        g.position.z = Math.max(g.position.z, -ROOM.z + 1);
+        g.rotation.x += dt * 7; g.rotation.y += dt * 5;
+      }
       g.position.x = Math.max(-ROOM.x + 1, Math.min(ROOM.x - 1, g.position.x));
       g.position.z = Math.min(g.position.z, ROOM.z - 1);
       if (g.position.y <= g.userData.half) {
@@ -2964,7 +3085,7 @@ function tick(dt) {
         g.userData.falling = false;
         puffs.burst(g.position.x, 0.1, g.position.z, 4, 0.7, 0.9, 0x8a7358);
         if (sfxOn()) sfx.land();
-        g.userData.vz = 0;
+        g.userData.vz = g.userData.vx = 0;
         g.rotation.x = g.rotation.z = 0;
       }
     } else {
@@ -3009,9 +3130,22 @@ function tick(dt) {
     }
   }
 
+  // Hammer: Wer ein Wrack ansieht, schlägt zu statt zu saugen. Schrott davor geht vor.
+  const wAim = canMove && wrecks.list.length ? wrecks.aim() : null;
+  let wFree = Boolean(wAim);
+  if (wFree) {
+    const front = lookTarget(CONFIG.wrecks.reach);
+    wFree = !front || front.kind !== 'scrap' || front.point.distanceTo(camera.position) > wAim.dist - 0.02;
+  }
+  wrecks.update(dt, wFree, mouseDown || keys.KeyE);
+  finds.update(dt);
+  const hammering = wrecks.hammer.visible;
+  bucketModel.visible = !hammering && stat('vacuumPower') <= 0;
+  vacuumModel.visible = !hammering && stat('vacuumPower') > 0;
+
   // 2. Sauger-Kanone (gedrückter Linksklick)
   const vacPow = stat('vacuumPower');
-  const vacActive = canMove && vacPow > 0 && mouseDown;
+  const vacActive = canMove && vacPow > 0 && mouseDown && !hammering;
   const vacFill = vacActive ? bucketSlots() / Math.max(1, stat('slots')) : 0;
   updateVacuumAudio(vacActive, vacFill);
   const vacTargetZ = vacActive ? -0.72 + Math.sin(nowSec * 28) * 0.022 : -0.72;
@@ -3037,29 +3171,33 @@ function tick(dt) {
       vacFireTimer -= dt;
       if (vacFireTimer <= 0) {
         vacFireTimer = Math.max(0.06, 0.16 / (1 + vacPow * 0.35));
-        const item = tgVac.kind === 'area' ? state.bucket.splice(areas.matchIndex(tgVac.area, state.bucket), 1)[0] : state.bucket.pop();
-        let onArrive = null;
-        if (tgVac.kind === 'area') {
-          tmpTargetPos.copy(areas.dropPos(tgVac.area));
-          onArrive = () => awardAreaScrap(item, tgVac.area);
-        } else if (tgVac.kind === 'pit') {
-          tmpTargetPos.set(PIT.x + rand(-0.6, 0.6), -0.85, PIT.z + rand(-0.5, 0.5));
-          const arrivePos = tmpTargetPos.clone();
-          onArrive = () => awardPitScrap(item, arrivePos);
-        } else if (tgVac.kind === 'press') {
-          enqueuePress(item);
-          tmpTargetPos.set(press.x, 1.0, press.z);
-        } else {
-          enqueueScrap(item, tgVac.shredderIndex || 0);
-          const sh = shredders[tgVac.shredderIndex || 0];
-          tmpTargetPos.set(sh.x, sh.h + 0.5, sh.z);
+        for (let shots = mastered('b8') ? 3 : 1; shots > 0 && state.bucket.length; shots--) {
+          const match = tgVac.kind === 'area' ? areas.matchIndex(tgVac.area, state.bucket) : 0;
+          if (match < 0) break;
+          const item = tgVac.kind === 'area' ? state.bucket.splice(match, 1)[0] : state.bucket.pop();
+          let onArrive = null;
+          if (tgVac.kind === 'area') {
+            tmpTargetPos.copy(areas.dropPos(tgVac.area));
+            onArrive = () => awardAreaScrap(item, tgVac.area);
+          } else if (tgVac.kind === 'pit') {
+            tmpTargetPos.set(PIT.x + rand(-0.6, 0.6), -0.85, PIT.z + rand(-0.5, 0.5));
+            const arrivePos = tmpTargetPos.clone();
+            onArrive = () => awardPitScrap(item, arrivePos);
+          } else if (tgVac.kind === 'press') {
+            enqueuePress(item);
+            tmpTargetPos.set(press.x, 1.0, press.z);
+          } else {
+            enqueueScrap(item, tgVac.shredderIndex || 0);
+            const sh = shredders[tgVac.shredderIndex || 0];
+            tmpTargetPos.set(sh.x, sh.h + 0.5, sh.z);
+          }
+          spawnShotProjectile(item, tmpNozzle, tmpTargetPos, onArrive);
         }
         updateBucketModel();
         vacuumModel.position.z = -0.66;
         addShake(0.022);
         addRecoil(0.012);
         playShredSound('schuss');
-        spawnShotProjectile(item, tmpNozzle, tmpTargetPos, onArrive);
         const vx = (tmpTargetPos.x - tmpNozzle.x) * 3.5;
         const vy = (tmpTargetPos.y - tmpNozzle.y) * 3.5;
         const vz = (tmpTargetPos.z - tmpNozzle.z) * 3.5;
@@ -3513,8 +3651,8 @@ function tick(dt) {
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
     if (state.comboTimer <= 0) {
-      state.combo = 0;
-      state.comboTimer = 0;
+      state.combo = mastered('y3') ? Math.max(0, state.combo - 1) : 0;
+      state.comboTimer = state.combo > 0 ? 1.2 : 0;
     }
   }
 
@@ -3609,7 +3747,6 @@ function tick(dt) {
         goals.event('scrap', { item, via: 'press' });
         const isBtc = !!(item && item.bitcoin);
         feel.money(new THREE.Vector3(press.x, 1.45, press.z), payout, isBtc ? 'bitcoin' : 'press');
-        pushMoneyFeed(isBtc ? `+$${payout} ₿ LOST BITCOIN!` : `+$${payout} PRESSE!`, isBtc ? 'bitcoin' : 'press');
         playPayoutSound(isBtc ? 'bitcoin' : 'normal');
         if (isBtc) addShake(0.12);
       }
@@ -3649,7 +3786,9 @@ function tick(dt) {
         const item = state[slot.cKey];
         let val = Math.round(itemBaseValue(item) * stat('valueMult') * bladeValueMult() * cutFx(item).value);
         wearBlade(item);
-        let isCrit = false;
+        const tenth = tenthMult();
+        val *= tenth;
+        let isCrit = tenth > 1;
         if (stat('critChance') > 0 && Math.random() < stat('critChance')) {
           val *= 2;
           isCrit = true;
@@ -3670,8 +3809,6 @@ function tick(dt) {
         const shDist = Math.hypot(player.x - sh.x, player.z - sh.z);
         if (shDist < 9) addShake(0.018 * (1 - shDist / 9));
         if (isCrit) {
-          popup(new THREE.Vector3(sh.x, sh.h + 1.1, sh.z), 'CRIT x2!', { color: '#ffd24a' });
-          pushMoneyFeed('CRIT x2!', 'crit');
           sparks.burst(sh.x, sh.h + 0.7, sh.z, 14, 3.0, 0.7, 0xffd24a);
           playPayoutSound('crit');
           addShake(0.07);
@@ -3707,30 +3844,19 @@ function tick(dt) {
         }
         const evId = state.event?.id;
         const evBoost = Math.max(1, stat('eventBoost') || 1);
-        let hasEventBonus = false;
         if (evId === 'fieber') {
           payout = Math.round(payout * (1 + 0.15 * evBoost));
-          hasEventBonus = true;
-        } else if ((evId === 'gold' && g.userData.shiny) || (evId === 'krypto' && g.userData.bitcoin)) {
-          hasEventBonus = true;
         }
         state.money += payout;
         addEarned(payout);
         life.payout();
         feel.money(g.position, payout, g.userData.bitcoin ? 'bitcoin' : g.userData.crit ? 'crit' : 'normal');
         if (g.userData.bitcoin) {
-          pushMoneyFeed(`+$${payout}`, 'normal');
-          pushMoneyFeed('₿ LOST BITCOIN!', 'bitcoin');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('bitcoin');
           addShake(0.12);
         } else if (g.userData.crit) {
-          pushMoneyFeed(`+$${payout} CRIT!`, 'crit');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('crit');
         } else {
-          pushMoneyFeed(`+$${payout}`, 'normal');
-          if (hasEventBonus) pushMoneyFeed('EVENT BONUS!', 'event');
           playPayoutSound('normal');
         }
         sparks.burst(g.position.x, 0.9, g.position.z, 10, 2.2, 0.7, 0xffd24a);
@@ -3744,6 +3870,7 @@ function tick(dt) {
   look.update(dt, state, progress.stats);
   life.update(dt, { player, announceLeft: state.announceLeft, gateOpen: state.gateOpen });
   areas.update(dt, player);
+  titan.update(dt, null);
   vacParticles.update(dt);
   feel.update(dt);
   sparks.update(dt); puffs.update(dt); updateDust(dt);
@@ -3774,6 +3901,7 @@ function tick(dt) {
   } else {
     $('combo').hidden = true;
   }
+  $('ev-desc').hidden = state.dayClock > 12; // Erklärung nur am Tagesanfang
   const arrived = state.nextDelivery - (state.announceLeft > 0 ? 1 : 0);
   $('clock').textContent = state.phase === 'day' ? `📦 ${arrived}/${state.deliveryTimes.length}` : '🛗 AUFZUG';
   $('day-num').textContent = 'TAG ' + state.day;
@@ -3787,7 +3915,8 @@ function tick(dt) {
   $('hint').textContent = !tg
     ? (nearPit && state.bucket.length
       ? '[E / LMB] In Schacht werfen'
-      : areas.gateHint(player) || (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree' : ''))
+      : areas.gateHint(player) || (state.phase === 'evening' ? 'Aufzug links: fahr zum Skilltree'
+        : canCallDelivery() && state.bucket.length === 0 && !wrecks.list.length && !floorScrap.some(areas.isHallScrap) ? '[R] Nächste Lieferung sofort rufen' : ''))
     : tg.kind === 'scrap'
       ? (hasVac ? 'Linksklick halten: Schrott einsaugen' : 'Klick: Schrott aufnehmen')
       : tg.kind === 'pit'
@@ -3805,6 +3934,10 @@ function tick(dt) {
             : 'Schredder – erst Schrott sammeln';
   if (tg && tg.kind !== 'scrap' && tg.kind !== 'press') {
     $('hint').textContent += ` · Messer ${Math.round(bladeLevel() * 100)} %`;
+  }
+  if (wrecks.target) {
+    const w = wrecks.target.w;
+    $('hint').textContent = `Klick: ${w.def.name} zerlegen, auf den Ring zielen · ${Math.round((w.hp / w.max) * 100)} %`;
   }
   cutUi.update(player, $('hint'));
 }
@@ -3840,6 +3973,7 @@ function openTree() {
   state.phase = 'tree';
   mouseDown = false;
   updateVacuumAudio(false);
+  finds.flush();
   settlePending();
   goals.event('day-end');
   const rate = stat('interestRate');
@@ -3859,40 +3993,116 @@ function openTree() {
   safeSave();
   document.exitPointerLock?.();
   $('fade').style.opacity = 0;
-  showTree({ earned, gained, dayDone }, {
-    onNext: nextDay,
-    onBought() {          // Nichts mehr kaufbar = fertig gelevelt: nächster Tag startet von selbst
-      state.money = progress.money; // Maschinen kosten Geld
-      updateMilestoneHud(true);
-      clearTimeout(autoNext);
-      if (!anyBuyable() && !sharpenCost()) autoNext = setTimeout(() => state.phase === 'tree' && nextDay(), 1500);
-    },
-    onSharpen() {
+  treeInfo = { earned, gained, dayDone };
+  showTree(treeInfo, treeHandlers);
+  offerPatent();
+}
+
+let treeInfo = { earned: 0, gained: 0, dayDone: 1 };
+const treeHandlers = {
+  onNext: chooseNext,
+  onBought() {          // Nichts mehr kaufbar = fertig gelevelt: weiter zur nächsten Lieferung
+    state.money = progress.money; // Maschinen kosten Geld
+    updateMilestoneHud(true);
+    clearTimeout(autoNext);
+    if (!anyBuyable() && !sharpenCost() && !(titanNext()?.price <= progress.money)) autoNext = setTimeout(() => state.phase === 'tree' && chooseNext(), 1500);
+  },
+  onSharpen() {
+    state.money = progress.money;
+    clearTimeout(autoNext);
+    updateMilestoneHud(true);
+  },
+  onTitan() {
+    clearTimeout(autoNext);
+    if (!buyTitan()) return;
+    state.money = progress.money;
+    hideTree();
+    state.phase = 'finale';
+    document.body.classList.add('cine');
+    titan.play(progress.titan);
+    announceAchievements(checkAchievements());
+  },
+  onPrestige() {
+    clearTimeout(autoNext);
+    state.money = progress.money;
+    state.day = progress.day;
+    state.dayStartMoney = state.money;
+    state.bucket.length = 0;
+    state.pressQueue.length = 0;
+    state.pressCurrent = null;
+    state.pitCount = 0;
+    state.pitEarned = 0;
+    state.pitSpinBoost = 0;
+    updatePitDisplay(0, 0, true);
+    wrecks.clear();
+    resetCrane();
+    syncFactoryUpgrades();
+    syncTierTheme();
+    announceAchievements(checkAchievements());
+    safeSave();
+    treeInfo = { earned: 0, gained: 0, dayDone: 1 };
+    offerPatent();
+  },
+};
+
+/** Patent wählen: eins pro Werk-Ausbau, auch nachträglich für alte Spielstände. */
+function offerPatent() {
+  if (patentsOpen() < 1) return;
+  const rng = seeded('patent', progress.patents.length, progress.tier);
+  const pool = PATENTS.filter((p) => !hasPatent(p.id));
+  while (pool.length > 3) pool.splice(Math.floor(rng() * pool.length), 1);
+  openChoice({
+    title: 'Such dir ein Patent aus',
+    sub: 'Gilt sofort und bleibt auch nach jedem Werk-Ausbau.',
+    cards: pool.map((p) => ({ ...p, color: '#ffd24a' })),
+    onPick(i) {
+      choosePatent(pool[i].id);
       state.money = progress.money;
-      clearTimeout(autoNext);
-      updateMilestoneHud(true);
-    },
-    onPrestige() {
-      clearTimeout(autoNext);
-      state.money = 0;
-      state.day = progress.day;
-      state.dayStartMoney = 0;
-      state.bucket.length = 0;
-      state.pressQueue.length = 0;
-      state.pressCurrent = null;
-      state.pitCount = 0;
-      state.pitEarned = 0;
-      state.pitSpinBoost = 0;
-      updatePitDisplay(0, 0, true);
-      resetCrane();
+      state.dayStartMoney = state.money;
       syncFactoryUpgrades();
-      syncTierTheme();
-      announceAchievements(checkAchievements());
-      safeSave();
+      playPayoutSound('crit');
+      refreshTree();
+      offerPatent();
     },
   });
 }
-function nextDay() {
+
+/** Vor dem nächsten Tag: Welche Lieferung soll kommen? */
+function chooseNext() {
+  if (state.phase !== 'tree' || choiceOpen()) return;
+  clearTimeout(autoNext);
+  const offers = todaysOffers();
+  if (!offers.length) { nextDay(); return; }
+  openChoice({
+    title: `Tag ${progress.day}: Welche Lieferung nimmst du an?`,
+    cards: offers.map(resolveEvent),
+    onPick: (i) => nextDay(offers[i]),
+  });
+}
+
+// Kamerafahrt zum Riesenroboter nach dem Kauf eines Bauteils
+function tickFinale(dt) {
+  updateVacuumAudio(false);
+  bucketModel.visible = vacuumModel.visible = wrecks.hammer.visible = false;
+  const over = titan.update(dt, camera);
+  life.update(dt, { player, announceLeft: 0, gateOpen: 0 });
+  sparks.update(dt); puffs.update(dt); vacParticles.update(dt); feel.update(dt);
+  if (!over) return;
+  document.body.classList.remove('cine');
+  state.phase = 'tree';
+  showTree(treeInfo, treeHandlers);
+  if (progress.titan >= CONFIG.titan.stages.length) showFinale();
+}
+function showFinale() {
+  const st = progress.stats;
+  openChoice({
+    title: '🤖 Er lebt! Dein Riesenroboter ist fertig.',
+    sub: `${st.days.toLocaleString('de-DE')} Tage · ${st.scrap.toLocaleString('de-DE')} Teile · ${st.wrecks.toLocaleString('de-DE')} Wracks · ${progress.finds.length}/${FINDS.length} Fundstücke · $${Math.floor(progress.totalEarned).toLocaleString('de-DE')} verdient`,
+    cards: [{ icon: '🏭', name: 'Weiterspielen', desc: 'Der Roboter bleibt und bringt dauerhaft +60 % Geld.', color: '#5fd16a' }],
+    onPick() { playPayoutSound('bitcoin'); },
+  });
+}
+function nextDay(pick = null) {
   if (state.phase !== 'tree') return;
   clearTimeout(autoNext);
   hideTree();
@@ -3922,7 +4132,8 @@ function nextDay() {
   Object.assign(player, { x: 0, z: 10, yaw: 0, pitch: 0 });
   Object.assign(state, { gateTimer: 0, announceLeft: 0, elevOpen: false, elevDoor: 0, phase: 'day', dayStartMoney: state.money });
   siren.intensity = 0;
-  startDay();
+  updateBucketModel();
+  startDay(pick);
   safeSave();
   if (state.event) {
     banner(`Tag ${state.day} – ${state.event.icon} ${state.event.name}: ${state.event.desc}`, 4.5);
@@ -3944,6 +4155,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (manual) return;
   if ($('overlay').style.display !== 'none' || isSaveModalOpen()) { last = now; renderFrame(); return; }
+  if (state.phase === 'day' || state.phase === 'evening') quality.frame((now - last) / 1000);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   tick(dt);
@@ -3976,27 +4188,15 @@ window.__game = {
   setFire(v) { mouseDown = Boolean(v); }, // Test: linke Maustaste halten
   goals,
   cutting, cutUi,
+  wrecks, finds, titan, quality, chooseNext, callDelivery, treeHandlers, offerPatent, openTree,
 };
 
 if (params.get('tree') === '1') {
   $('overlay').style.display = 'none';
   state.phase = 'tree';
   progress.points = Math.max(progress.points, 12);
-  showTree({ earned: 420, gained: 4, dayDone: progress.day }, {
-    onNext: nextDay,
-    onPrestige() {
-      state.money = 0;
-      state.day = progress.day;
-      state.dayStartMoney = 0;
-      state.pitCount = 0;
-      state.pitEarned = 0;
-      state.pitSpinBoost = 0;
-      updatePitDisplay(0, 0, true);
-      resetCrane();
-      syncFactoryUpgrades();
-      syncTierTheme();
-    },
-  });
+  treeInfo = { earned: 420, gained: 4, dayDone: progress.day };
+  showTree(treeInfo, treeHandlers);
 } else if (isDemo) {
   $('overlay').style.display = 'none';
   for (const id of ['b5', 'b7', 'g5', 'g8', 'g11', 'r4', 'r7', 'r8', 'y2', 'y3', 'y7']) {
@@ -4005,6 +4205,7 @@ if (params.get('tree') === '1') {
   }
   syncFactoryUpgrades();
   startDay('krypto');
+  state.wreckPlan = [0];
   state.gateTimer = CONFIG.day.gateOpenSec;
   spawnDelivery();
   // Demo: leichter Blick nach unten vom Start, damit der Abgabe-Schacht eindrucksvoll im Bild steht

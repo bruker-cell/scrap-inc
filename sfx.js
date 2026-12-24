@@ -111,6 +111,24 @@ const RECIPES = {
     const f = filter(1);
     return (t, sr) => thump(t, 170, 70, 45, 26) * 0.7 + f(noise(), 900, sr, 0.5) * Math.exp(-t * 34) * 0.4 + ring(t - 0.006, [730, 1190, 1930], 24) * 0.25;
   } },
+  hammer: { dur: 0.42, peak: 0.95, make() {
+    const f = filter(1);
+    return (t, sr) => Math.tanh(thump(t, 190, 48, 34, 15) * 2) * 0.8 + f(noise(), 1100, sr, 0.5) * Math.exp(-t * 38) * 0.7
+      + ring(t - 0.004, [418, 733, 1279, 2166, 3390], 12) * 0.34;
+  } },
+  krach: { dur: 1.15, peak: 0.95, make() {
+    const f = filter(1), g = filter(0), falls = [0.09, 0.17, 0.24, 0.35, 0.47, 0.62];
+    return (t, sr) => {
+      let s = Math.tanh(thump(t, 150, 34, 18, 6) * 2.2) * 0.85 + g(noise(), 420, sr, 0.8) * Math.exp(-t * 7) * 0.8
+        + f(noise(), 1500, sr, 0.4) * Math.exp(-t * 11) * 0.5;
+      for (let i = 0; i < falls.length; i++) s += ring(t - falls[i], [690 + i * 170, 1230 + i * 210, 2480], 17) * 0.24;
+      return s;
+    };
+  } },
+  fund: { dur: 1.2, peak: 0.75, make() {
+    const n = [392, 523.25, 659.25, 783.99, 1046.5];
+    return (t) => { let s = 0; for (let i = 0; i < n.length; i++) s += ring(t - i * 0.09, [n[i], n[i] * 2.003, n[i] * 3.01], 4.2) * 0.32; return s; };
+  } },
 };
 for (const mat of Object.keys(BITE)) for (let v = 0; v < 3; v++) RECIPES[`biss_${mat}_${v}`] = biteRecipe(mat, v);
 export const SOUND_NAMES = Object.keys(RECIPES);
@@ -284,6 +302,9 @@ export function createSfx() {
       stepWas = n;
       play('schritt', 0.15, (n & 1 ? 1.08 : 0.94) * vary(0.08));
     },
+    hammer(weak) { play('hammer', weak ? 0.8 : 0.6, vary(0.12) * (weak ? 1.18 : 1), { important: true }); },
+    crash() { play('krach', 0.85, vary(0.1), { important: true }); },
+    find() { play('fund', 0.7, 1, { important: true }); },
     land() { play('aufprall', 0.3, vary(0.35), { gap: 0.07 }); },
     blip(freq, dur = 0.08, vol = 0.12) {
       if (!ctx || ctx.state !== 'running' || !claim(ctx.currentTime, dur, false)) return;
